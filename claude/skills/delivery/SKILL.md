@@ -308,7 +308,10 @@ starts — never a batch.
 - **Non-convergence owes a direction check, and the author does not choose its answer.** Record
   every code-review round with `${CLAUDE_SKILL_DIR}/review-ledger add` (`--self-test` checks it): it
   takes the head and the diff size from git, and from you the count of semantic findings, their
-  class slugs and how many of them the previous round's fix introduced. A direction check is owed,
+  class slugs and how many of them the previous round's fix introduced. Record the round when its
+  findings arrive, before committing their fixes, so it lands on the head it reviewed; one recorded
+  late is repaired with `undo`, then `add --at <the reviewed commit>`, never by moving the branch
+  (incident: `rationale.md`). A direction check is owed,
   and the ledger prints `owed: direction`, when a round shows any of:
   - a blocker class returning in the round after a fix whose sweep claimed to close it;
   - a finding introduced by the previous round's fix;

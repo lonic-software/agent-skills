@@ -27,6 +27,17 @@ diff growing every round to almost seven times its first size. The escalation si
 times, and each time the remedy was restated as the root fix, inside the PR, framed as needing no
 design reopen.
 
+## §C. A round recorded late, and `add --at`
+
+A round's fixes were committed before the round was recorded, so `add`, which records at HEAD,
+filed a findings round on the fix commit, and the next round's `add` there was refused. The only
+repair was `undo` and `git reset --hard` to the reviewed commit and back, which the auto-mode
+classifier blocked, stopping an unattended run before its merge. `add --at` takes only a round
+with findings (a zero round at an older commit would answer the merge gate's `check` for that
+commit), at an ancestor of HEAD newer than the last recorded head and not on the base, sized at
+that commit; its marker is an optional ninth field, because the reader refuses an unknown one and
+`gate.sh` allows on a ledger it cannot read.
+
 ## §C. A tracker write that fails is an owed action
 
 A transition that failed on a connection that was not granted was reported once and never retried,

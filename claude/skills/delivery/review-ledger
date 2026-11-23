@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# review-ledger add --semantic N [--classes a,b] [--regress N] [--base REF]
-#                               record a code-review round at HEAD (delivery §C)
+# review-ledger add --semantic N [--classes a,b] [--regress N] [--base REF] [--at SHA]
+#                               record a code-review round at HEAD (delivery §C); --at records a
+#                               findings round at the earlier commit it reviewed, when it was missed
 # review-ledger verdict converging|contract|cut --note "<text>"
 #                               record the answer to an owed direction check
 # review-ledger carry [--regenerated "<files>"] [--base REF]
@@ -34,6 +35,12 @@
 # diff size is unchanged. A plain commit, or a changed size, needs --regenerated naming the
 # regenerated mechanical files; anything else is new code and owes a review round.
 #
+# `add --at <sha>` repairs a round recorded late: the review ran at <sha>, its fixes were committed
+# on top, and only then was the round recorded. It takes only a round with semantic findings (a zero
+# round at an older commit would answer `check` for that commit), only at a proper ancestor of HEAD
+# that is not on the base and is newer than the last recorded head, and it sizes the diff at <sha>.
+# The entry carries the marker `at` (shown as `(at)`), so the repair stays visible.
+#
 # Exit: 0 ok · 1 check failed / refused · 2 usage, or a ledger that cannot be read (the gate then
 # logs and allows). Bash 3.2 compatible.
 set -u
@@ -63,13 +70,13 @@ resolve_base() { # --base value or "" → a ref, or exit 2
   if [ -n "$1" ]; then git rev-parse --verify -q "$1^{commit}" >/dev/null || die "--base $1 is not a commit"; echo "$1"
   else default_base; fi
 }
-diff_size() { # base → lines added + removed, merge base to HEAD
-  local mb; mb=$(git merge-base "$1" HEAD 2>/dev/null) || die "no merge base between $1 and HEAD"
-  git diff --numstat "$mb" HEAD | awk '{ if ($1 != "-") a += $1; if ($2 != "-") a += $2 } END { print a + 0 }'
+diff_size() { # base [commit] → lines added + removed, merge base to the commit (default HEAD)
+  local to=${2:-HEAD} mb; mb=$(git merge-base "$1" "$to" 2>/dev/null) || die "no merge base between $1 and $to"
+  git diff --numstat "$mb" "$to" | awk '{ if ($1 != "-") a += $1; if ($2 != "-") a += $2 } END { print a + 0 }'
 }
 
 # Replay the ledger into shell variables. Lines (tab-separated, no field empty):
-#   round <n> <sha> <diff> <semantic> <classes|-> <regress> <triggers|-> <time>
+#   round <n> <sha> <diff> <semantic> <classes|-> <regress> <triggers|-> <time> [at]
 #   verdict <kind> <sha> <note> <time>
 #   carry <sha> <from-sha> <diff> <regenerated|-> <time>
 # Returns 1 with CORRUPT set on a line it cannot read: the ledger was edited by hand.
@@ -83,7 +90,7 @@ replay() { # file
     case "$kind" in
       round)
         { isnum "$a" && isnum "$c" && isnum "$d" && isnum "$f" && [ -n "$b" ] && [ -n "$e" ] && [ -n "$g" ] \
-          && [ -n "$h" ] && [ -z "$extra" ]; } || { CORRUPT="line $ln"; return 1; }
+          && [ -n "$h" ] && { [ -z "$extra" ] || [ "$extra" = at ]; }; } || { CORRUPT="line $ln"; return 1; }
         ROUNDS=$a; LAST_SHA=$b; LAST_DIFF=$c; HEAD_SHA=$b; HEAD_SEM=$d
         if [ "$e" = "-" ]; then LAST_CLASSES=""; else LAST_CLASSES=$e; SINCE_CLASSES="${SINCE_CLASSES:+$SINCE_CLASSES,}$e"; fi
         [ "$ROUNDS" -eq 1 ] && BASELINE=$c
@@ -110,10 +117,11 @@ intersect() { # "a,b" "b,c" → b
 }
 
 cmd_add() {
-  local sem="" classes="" regress=0 base=""
+  local sem="" classes="" regress=0 base="" at=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --semantic) need "$@"; sem=$2; shift 2 ;;
+      --at) need "$@"; at=$2; shift 2 ;;
       --classes) need "$@"; classes=$2; shift 2 ;;
       --regress) need "$@"; regress=$2; shift 2 ;;
       --base) need "$@"; base=$2; shift 2 ;;
@@ -138,9 +146,24 @@ cmd_add() {
   local sha; sha=$(git rev-parse --verify -q HEAD) || die "no HEAD commit"
   local f; f=$(ledger_path) || exit $?
   replay_or_die "$f"
-  [ "$HEAD_SHA" != "$sha" ] || refuse "HEAD $sha already has a round or a carry; a new round reviews the fix commit"
   local b; b=$(resolve_base "$base") || exit $?
-  local size; size=$(diff_size "$b") || exit $?
+  local marker=""
+  if [ -n "$at" ]; then
+    local head=$sha
+    sha=$(git rev-parse --verify -q "$at^{commit}") || die "add: --at $at is not a commit"
+    [ "$sha" != "$head" ] || die "add: --at names HEAD; record a round at HEAD with plain add"
+    [ "$sem" -gt 0 ] || refuse "add --at records only a round with semantic findings; a zero round is recorded at the head it reviewed, with plain add"
+    git merge-base --is-ancestor "$sha" "$head" || refuse "--at $at is not an ancestor of HEAD; a late round names the earlier commit of this branch it reviewed"
+    ! git merge-base --is-ancestor "$sha" "$b" || refuse "--at $at is on $b; a round reviews a commit of this branch"
+    if [ -n "$HEAD_SHA" ]; then
+      { [ "$HEAD_SHA" != "$sha" ] && git merge-base --is-ancestor "$HEAD_SHA" "$sha"; } \
+        || refuse "--at $at is not newer than the last recorded head $HEAD_SHA; a late round is appended after it, never inserted before it"
+    fi
+    marker=at
+  else
+    [ "$HEAD_SHA" != "$sha" ] || refuse "HEAD $sha already has a round or a carry; a new round reviews the fix commit. If the last round was reviewed at an earlier commit and recorded late, undo it, add it again with --at <the commit it reviewed>, then add this head's round"
+  fi
+  local size; size=$(diff_size "$b" "$sha") || exit $?
   isnum "$size" || die "the diff size against $b could not be computed"
   local n=$((ROUNDS + 1)) trig=""
   if [ -n "$classes" ]; then
@@ -152,7 +175,11 @@ cmd_add() {
     trig="${trig:+$trig,}growth(${BASELINE}→${size})"
   fi
   mkdir -p "$(dirname "$f")"
-  printf 'round\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$sha" "$size" "$sem" "${classes:--}" "$regress" "${trig:--}" "$(now)" >> "$f"
+  if [ -n "$marker" ]; then
+    printf 'round\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$sha" "$size" "$sem" "${classes:--}" "$regress" "${trig:--}" "$(now)" "$marker" >> "$f"
+  else
+    printf 'round\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$sha" "$size" "$sem" "${classes:--}" "$regress" "${trig:--}" "$(now)" >> "$f"
+  fi
   cmd_show
 }
 
@@ -225,10 +252,10 @@ cmd_show() {
   [ -f "$f" ] || { echo "no review ledger for this branch ($f)"; return 0; }
   replay_or_die "$f"
   printf '%-6s %-9s %7s %4s %4s  %-28s %s\n' round head diff sem reg classes triggers
-  local kind a b c d e f2 g h
-  while IFS='	' read -r kind a b c d e f2 g h; do
+  local kind a b c d e f2 g h i
+  while IFS='	' read -r kind a b c d e f2 g h i; do
     case "$kind" in
-      round) printf '%-6s %-9s %7s %4s %4s  %-28s %s\n' "$a" "${b:0:9}" "$c" "$d" "$f2" "$e" "$g" ;;
+      round) printf '%-6s %-9s %7s %4s %4s  %-28s %s%s\n' "$a" "${b:0:9}" "$c" "$d" "$f2" "$e" "$g" "${i:+ (at)}" ;;
       verdict) printf '  verdict %s at %s: %s\n' "$a" "${b:0:9}" "$c" ;;
       carry) printf '  carry %s → %s (regenerated: %s)\n' "${b:0:9}" "${a:0:9}" "$d" ;;
     esac
@@ -377,6 +404,31 @@ self_test() {
   grep -q "^carry	.*	docs/generated.md	" "$(L path)" && ok "the carry stores what was regenerated" || bad "the carry stores what was regenerated" "$(cat "$(L path)")"
   (cd "$tmp/r" && git checkout -q -b side main && echo side > side && git add side && git commit -qm side && git checkout -q c && git merge -q --no-edit side)
   expect "carry refuses a merge of another branch" 1 "not on main"       L carry
+  # add --at: a findings round recorded late, after its fixes were committed (rationale.md, §C)
+  (cd "$tmp/r" && git checkout -q -b late main) || return 1
+  grow 100; local ra; ra=$(git -C "$tmp/r" rev-parse HEAD)
+  grow 30;  local rb; rb=$(git -C "$tmp/r" rev-parse HEAD)
+  L add --semantic 1 --classes hold >/dev/null 2>&1
+  expect "the late round blocks the fix head's round, naming the repair" 1 "add it again with --at" L add --semantic 0
+  L undo >/dev/null 2>&1
+  expect "--at with a zero round is refused"       1 "only a round with semantic" L add --at "$ra" --semantic 0
+  expect "--at HEAD is a usage error"              2 "plain add"         L add --at "$rb" --semantic 1 --classes hold
+  expect "--at a commit on the base is refused"    1 "is on main"        L add --at main --semantic 1 --classes hold
+  expect "--at something that is not a commit"     2 "not a commit"      L add --at no-such-ref --semantic 1 --classes hold
+  (cd "$tmp/r" && git checkout -q -b elsewhere main && echo e > e && git add e && git commit -qm e && git checkout -q late) || return 1
+  expect "--at a commit off this branch is refused" 1 "not an ancestor"  L add --at elsewhere --semantic 1 --classes hold
+  [ ! -s "$(L path)" ] && ok "no refused --at wrote anything" || bad "no refused --at wrote anything" "$(cat "$(L path)")"
+  expect "--at records the round at the reviewed commit" 0 "(at)"        L add --at "$ra" --semantic 1 --classes hold
+  grep -q "^round	1	$ra	100	1	hold	0	-	[^	]*	at$" "$(L path)" && ok "sized at the reviewed commit (100), marked at" \
+    || bad "sized at the reviewed commit (100), marked at" "$(cat "$(L path)")"
+  expect "the fix head's round then records"       0 "owed: nothing"     L add --semantic 0
+  expect "and check passes the fix head"           0 "no semantic"       L check "$rb"
+  expect "check refuses the reviewed commit once it is not last" 1 "no review round" L check "$ra"
+  grow 1; L add --semantic 1 --classes later >/dev/null 2>&1
+  expect "--at older than the last recorded head is refused" 1 "not newer" L add --at "$ra" --semantic 1 --classes hold
+  L undo >/dev/null 2>&1
+  printf 'round\t9\t%s\t1\t0\t-\t0\t-\t2026-01-01T00:00:00Z\tnope\n' "$rb" >> "$(L path)"
+  expect "an unknown ninth field is still a read error" 2 "cannot be read" L check "$rb"
   rm -rf "$tmp"
   [ "$fails" -eq 0 ] && { echo "self-test: all passed"; return 0; }
   echo "self-test: $fails failed"; return 1
