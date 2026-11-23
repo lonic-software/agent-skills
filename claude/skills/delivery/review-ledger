@@ -227,10 +227,14 @@ cmd_carry() {
     else git merge-base --is-ancestor "$p2" "$b" || foreign="$foreign ${c:0:9}"; fi
   done <<< "$revs"
   [ -z "$foreign" ] || refuse "merge(s)$foreign bring in commits that are not on $b; a carry is only a merge of the default branch (fetch it first). Anything else is new code and owes a review round."
-  local size; size=$(diff_size "$b") || exit $?
+  # Both sizes against the same base: the size recorded at add time was
+  # measured from whatever base that call used, which a carry --base need not
+  # share (a local-only default branch ahead of origin's).
+  local size reviewed; size=$(diff_size "$b") || exit $?
+  reviewed=$(diff_size "$b" "$HEAD_SHA") || exit $?
   if [ -z "$regen" ]; then
     [ "$plain" -eq 0 ] || refuse "$plain commit(s) since the reviewed head are not merges. If they only regenerate mechanical files, name them with --regenerated \"<files>\"; otherwise they are new code and owe a review round."
-    [ "$size" = "$LAST_DIFF" ] || refuse "the diff changed from $LAST_DIFF to $size lines since the reviewed head. If that is only regenerated mechanical files, name them with --regenerated \"<files>\"; otherwise it is new code and owes a review round."
+    [ "$size" = "$reviewed" ] || refuse "the diff against $b changed from $reviewed to $size lines since the reviewed head. If that is only regenerated mechanical files, name them with --regenerated \"<files>\"; otherwise it is new code and owes a review round."
   fi
   echo "commits since the reviewed head:"
   git log --first-parent --format='  %h %s%x09(parents: %p)' "$HEAD_SHA..$sha"
@@ -404,6 +408,14 @@ self_test() {
   grep -q "^carry	.*	docs/generated.md	" "$(L path)" && ok "the carry stores what was regenerated" || bad "the carry stores what was regenerated" "$(cat "$(L path)")"
   (cd "$tmp/r" && git checkout -q -b side main && echo side > side && git add side && git commit -qm side && git checkout -q c && git merge -q --no-edit side)
   expect "carry refuses a merge of another branch" 1 "not on main"       L carry
+  # carry --base compares the reviewed head and HEAD against that same base, not the size the
+  # round recorded from the default base: a local-only default branch is ahead of origin's
+  (cd "$tmp/r" && git checkout -q -b lm main) || return 1
+  grow 30
+  (cd "$tmp/r" && git checkout -q -b b2 lm) || return 1
+  grow 20; L add --semantic 0 >/dev/null 2>&1
+  (cd "$tmp/r" && git checkout -q lm && echo q > q && git add q && git commit -qm q && git checkout -q b2 && git merge -q --no-edit lm) || return 1
+  expect "carry --base measures the reviewed head from the same base" 0 "carried" L carry --base lm
   # add --at: a findings round recorded late, after its fixes were committed (rationale.md, §C)
   (cd "$tmp/r" && git checkout -q -b late main) || return 1
   grow 100; local ra; ra=$(git -C "$tmp/r" rev-parse HEAD)
