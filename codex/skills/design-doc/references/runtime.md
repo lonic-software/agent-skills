@@ -26,6 +26,13 @@ be available. Use the existing native login. Do not create or switch profiles.
 A nonempty inherited instruction source stops an evidence pass before its model
 turn; report the actual source instead of silently removing it.
 
+From a sandboxed Codex app chat, ask for one-time approval before the first
+launch. Name each memo and source repository, and explain that a separate Codex
+process will use the existing login to review that material. The child may need
+to write state outside the workspace. Wait for approval before requesting an
+elevated launch. Alternatively, the operator can run the commands below in a
+terminal.
+
 Store the rendered memo outside the source Git worktree. Invoke from the project
 root, replacing the labelled example paths with the actual absolute paths:
 

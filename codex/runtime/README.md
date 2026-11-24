@@ -91,6 +91,11 @@ commands. They are the maintained agent-facing contracts.
 
 ## Evidence
 
+Before the first launch from a sandboxed app chat, obtain one-time approval to
+send the named memos and source repositories to a separate Codex process using
+the existing login. Request elevation only after approval, or have the operator
+run the [evidence commands](../skills/design-doc/references/runtime.md) in a terminal.
+
 The gateway binds each pass to its source root, HEAD, memo, workspace and exact
 commands. Grounding requires stable memo/snapshot, matching before/after claims,
 append-only evidence, and witnessed records for every initially owed claim.

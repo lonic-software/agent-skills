@@ -134,6 +134,9 @@ this gate. Do not invoke Claude's /code-review command or invent its availabilit
   not replace review. Use the project's existing CI watcher when available;
   otherwise use the forge's supported bounded watch command. Preserve its exit
   status and distinguish failed, unknown, and passed checks on the current head.
+- Create a branch only in a repository you will change. Before reporting, delete
+  any local branch you created for this task that is still at its starting commit
+  with a clean worktree. Leave branches and refs you did not create alone.
 - Launch the review when authorized work calls for it. Medium is the ceiling
   for self-selected review effort; low is for simple localized changes. Never
   escalate above medium without the user's explicit request. Large or subtle
@@ -142,10 +145,12 @@ this gate. Do not invoke Claude's /code-review command or invent its availabilit
   and `fork_turns: "none"`. Keep one reviewer per change. After completion use
   `collaboration.followup_task` on the same target for each subsequent round.
   Do not claim continuation when the previous agent was unavailable.
-- Give the reviewer the absolute repository path, current base commit, complete
-  change scope including untracked files, prior findings, changed regions,
-  conventions, and actual validation. State the requested effort. A review of
-  an implementation must leave the design challengeable, not treat it as settled.
+- Treat each changed Git repository as a separate change with its own reviewer.
+  A combined review cannot satisfy this gate. Give each reviewer the absolute
+  repository path, current base commit, full diff including untracked files,
+  prior findings, changed regions, conventions, and actual validation. State the
+  requested effort. A review of an implementation must leave the design
+  challengeable, not treat it as settled.
 - A copyable review request must contain that context itself, including known
   findings and any excluded scope with its risk and cost. Repeat the complete
   request when offering it again. A bare path or 'same command as before' is
