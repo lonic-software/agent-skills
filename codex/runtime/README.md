@@ -91,6 +91,12 @@ commands. They are the maintained agent-facing contracts.
 
 ## Evidence
 
+In app chats with automatic approval review, get one-time permission before
+tetel first reads repository source: name the repositories, the local MCP
+server's command from the project configuration or MCP server list, and its
+local workspace. Combine this with any planned runner approval below; after
+a denial, leave CLI use or tool-level permission settings to the operator.
+
 Before the first launch from a sandboxed app chat, obtain one-time approval to
 send the named memos and source repositories to a separate Codex process using
 the existing login. Request elevation only after approval, or have the operator

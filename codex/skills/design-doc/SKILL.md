@@ -15,6 +15,21 @@ class analysis, and the evidence needed for closure.
 
 ## Select the evidence route
 
+In a Codex app chat with automatic approval review, ask for one-time permission
+before the first tetel call that reads repository source (`look` or `run`).
+Identify tetel as a local MCP server on this machine, quote its launch command
+from the project configuration or MCP server list, and explain that its
+workspace is local. Name the repositories whose source it will receive for
+this task. Do not read the user's global `config.toml` to find the command.
+
+If you plan to use the evidence runner, ask for both permissions in one
+question. Name each memo and source repository the separate Codex process will
+review using the existing login, and say where it will write state. Wait for
+approval before reading source or requesting an elevated launch. After a
+denial, do not retry through another route. The user can choose to run from
+the CLI or configure tool-level permission themselves. The installer leaves
+that choice to the user.
+
 Use tetel when its tools are available, including deferred MCP tools. Read an
 existing `.codex/lonic/design.json` project preference if present, otherwise
 CODEX_HOME/lonic/design.json if present (CODEX_HOME defaults to the OS home/.codex). A recorded
