@@ -77,8 +77,9 @@ not a change to global environment or login settings. The runtime does not strip
 
 Evidence also needs Git, grep and wc on PATH (Git for Windows supplies these). Optional
 allowedCommands is an array of exact argv arrays. Optional runRoot is outside the
-source repository; otherwise runs use the OS temporary directory. For evidence
-passes, timeoutMs is 1000..900000 (default 240000). For ordinary controller
+source repository; otherwise runs use the OS temporary directory. Set a durable
+`runRoot` to retain evidence results after temporary files are cleaned up.
+For evidence passes, timeoutMs is 1000..900000 (default 240000). For ordinary controller
 sessions it is 1000..43200000 (default 7200000, two hours); --timeout-ms overrides
 the config for that queue invocation. A shared config value therefore affects
 both CLIs, and evidence still rejects values above 900000: use separate configs

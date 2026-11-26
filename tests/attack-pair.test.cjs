@@ -70,17 +70,47 @@ test('two fresh passes see the same pre-pair check while recording against the a
         );
         return {
           threadId: job.workspace,
-          completion: { attackComplete: true },
+          completion: {
+            attackComplete: true,
+            report: { findings: [], missingClaims: [] },
+          },
         };
       },
     },
   );
   assert.equal(result.pairComplete, true);
   assert.equal(result.designApproved, false);
+  assert.equal(result.buildChanging, 0);
+  assert.equal(Object.hasOwn(result, 'closureNote'), false);
   assert.notEqual(seen[0].workspace, seen[1].workspace);
   assert.equal(checks, 2);
   assert.match(JSON.stringify(result.currentCheck), /WITH FINDINGS/);
   assert.equal(fs.existsSync(x.memo + '.lonic-attack-pair.lock'), false);
+});
+test('the saved pair result sums build-changing entries from both passes', async (t) => {
+  const x = fixture(t);
+  const reports = [
+    { findings: [{ changesBuild: true }], missingClaims: [] },
+    {
+      findings: [{ changesBuild: false }],
+      missingClaims: [{ changesBuild: true }, { changesBuild: true }],
+    },
+  ];
+  const result = await runAttackPair(
+    {},
+    {
+      createJob: x.createJob,
+      captureCheck: async () => baseline,
+      runEvidence: async (job) => ({
+        threadId: job.workspace,
+        completion: { attackComplete: true, report: reports.shift() },
+      }),
+    },
+  );
+  assert.equal(result.pairComplete, true);
+  assert.equal(result.buildChanging, 3);
+  assert.match(result.closureNote, /^3 build-changing findings/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(result.resultFile)), result);
 });
 test('incomplete first pass stops the pair and retains its evidence', async (t) => {
   const x = fixture(t);
@@ -103,6 +133,7 @@ test('incomplete first pass stops the pair and retains its evidence', async (t) 
   assert.equal(count, 1);
   assert.equal(result.pairComplete, false);
   assert.match(result.error, /incomplete/);
+  assert.equal(Object.hasOwn(result, 'buildChanging'), false);
   assert.equal(
     fs.readFileSync(x.memo + '.evidence.jsonl', 'utf8'),
     'EXAMPLE partial record\n',

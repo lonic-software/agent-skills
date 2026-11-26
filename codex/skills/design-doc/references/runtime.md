@@ -54,6 +54,8 @@ machine-clean check, no refutation and no decision-changing finding.
 Wait for each process to finish and read
 its saved result. Exit 0 means that pass completed; 2 means incomplete; 1 means
 startup/execution failed. None means design approval.
+A completed attack or pair reports `buildChanging` at the top level, counting
+build-changing findings and missing claims across its passes.
 
 Each pass has a fresh workspace, captured tool audit, native thread ID, and result
 file. A completed process is not a reusable advisor. The initial pair shares the

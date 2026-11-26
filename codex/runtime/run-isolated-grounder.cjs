@@ -13,7 +13,7 @@ const {
   summarizeGateAudit,
   readScopeInstructions,
 } = require('./bound-grounder-gate.cjs');
-const { assessAttack } = require('./attack-result.cjs');
+const { assessAttack, summarizeBuildImpact } = require('./attack-result.cjs');
 const { execFileSync } = require('node:child_process');
 function toml(value) {
   if (Array.isArray(value)) return '[' + value.map(toml).join(',') + ']';
@@ -361,6 +361,9 @@ async function runGrounder(job, options = {}) {
     }
     const result = {
       mode,
+      ...(completion.attackComplete
+        ? summarizeBuildImpact(completion.report)
+        : {}),
       completion,
       checkView: job.attackBaseline ? 'shared-pre-pair' : 'current',
       threadId: active,

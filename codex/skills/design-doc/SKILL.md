@@ -121,6 +121,9 @@ The closing attack must have read the text being closed. The design closes when
 check is machine-clean, no refutation remains, and the current attack yields no
 finding that changes what an implementer would build. Qualifications and other
 human-owed rows remain visible in the report; do not turn them into a green score.
+Before committing, name the last attack job that read the text being closed and
+report its `buildChanging` count. A positive count keeps the design open even
+if tests cover the findings without a revised memo and a fresh attack.
 
 Cap grounding at four rounds. The cap never excuses a missing final attack.
 At the cap, unresolved decision-changing findings mean unfinished design. Record

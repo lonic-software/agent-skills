@@ -3,6 +3,7 @@ const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
 const { rpc } = require('./rpc-client.cjs');
+const { summarizeBuildImpact } = require('./attack-result.cjs');
 const { artifactDigest } = require('./grounding-result.cjs');
 const { plainPath } = require('./queue-checkpoint.cjs');
 async function runAttackPair(options, adapters = {}) {
@@ -89,7 +90,11 @@ async function runAttackPair(options, adapters = {}) {
     });
     if (report.currentCheck.isError)
       throw Error('Current post-pair check failed');
-    report.pairComplete = true;
+    report = {
+      ...summarizeBuildImpact(...report.passes.map((p) => p.completion.report)),
+      ...report,
+      pairComplete: true,
+    };
     return report;
   } catch (error) {
     if (report) {

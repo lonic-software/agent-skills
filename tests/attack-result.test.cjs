@@ -2,7 +2,10 @@
 const test = require('node:test'),
   assert = require('node:assert/strict'),
   path = require('node:path');
-const { assessAttack } = require('../codex/runtime/attack-result.cjs');
+const {
+  assessAttack,
+  summarizeBuildImpact,
+} = require('../codex/runtime/attack-result.cjs');
 function machineReport(kind) {
   return {
     isError: !!kind,
@@ -73,6 +76,19 @@ test('completed attack is distinct from grounding and design approval', () => {
   const r = assessAttack(input());
   assert.equal(r.attackComplete, true);
   assert.equal(r.designApproved, false);
+});
+test('zero build-changing entries produce a count without a closure note', () => {
+  const result = assessAttack(input());
+  assert.deepEqual(summarizeBuildImpact(result.report), { buildChanging: 0 });
+});
+test('build impact counts flagged findings and missing claims together', () => {
+  const summary = summarizeBuildImpact({
+    findings: [{ changesBuild: false }, { changesBuild: true }],
+    missingClaims: [{ changesBuild: true }, { changesBuild: false }],
+  });
+  assert.equal(summary.buildChanging, 2);
+  assert.match(summary.closureNote, /^2 build-changing findings/);
+  assert.match(summary.closureNote, /attack the current text/);
 });
 test('unread memo lines and truncated tool output prevent completion', () => {
   for (const mutate of [

@@ -113,6 +113,19 @@ function capturedMemoRange(range, lines, text) {
     return null;
   return { start: first, end: last };
 }
+function summarizeBuildImpact(...reports) {
+  let buildChanging = 0;
+  for (const report of reports) {
+    buildChanging += report.findings.filter((f) => f.changesBuild).length;
+    buildChanging += report.missingClaims.filter((m) => m.changesBuild).length;
+  }
+  if (buildChanging === 0) return { buildChanging };
+  const noun = buildChanging === 1 ? 'finding' : 'findings';
+  return {
+    buildChanging,
+    closureNote: `${buildChanging} build-changing ${noun}. The design remains open. Revise the memo, including any new modification target such as a test file, and attack the current text, or report the design unfinished.`,
+  };
+}
 function assessAttack(input) {
   const ledger = assessGrounding({
     ...input,
@@ -260,4 +273,9 @@ function assessAttack(input) {
     result.status = 'incomplete';
   return result;
 }
-module.exports = { assessAttack, isMachineCheckReport, BASELINE_CHECK_NOTICE };
+module.exports = {
+  assessAttack,
+  summarizeBuildImpact,
+  isMachineCheckReport,
+  BASELINE_CHECK_NOTICE,
+};
