@@ -24,6 +24,8 @@ type Options = {
   canon?: (path: string) => string
   /** What `stat` with `resolve` answers as `realPath`; left out, each path's own spelling. */
   real?: (path: string) => string
+  /** The environment variable that names the home directory; left out, HOME. */
+  homeIn?: 'HOME' | 'USERPROFILE'
 }
 
 function world(on: On, options: Options) {
@@ -52,6 +54,8 @@ function world(on: On, options: Options) {
     sends: [] as { to: string; text: string }[],
     gone: new Set<string>(),
     prompts: [] as string[],
+    /** Why the next prompt does not enter, as another plugin's hook or the engine may refuse it. */
+    refusal: undefined as string | undefined,
     status: undefined as string | undefined,
     reply: {} as Record<string, unknown>,
     cwds: [] as unknown[],
@@ -73,7 +77,7 @@ function world(on: On, options: Options) {
     },
     registry,
   }
-  mock.env(on, { HOME })
+  mock.env(on, { [options.homeIn ?? 'HOME']: HOME })
   file(PREFS, `inbox: on\nstore: ${options.store ?? '/store'}\n`)
   file(`${REPO}/.git/config`, '[remote "origin"]\n\turl = https://github.com/acme/widgets.git\n')
 
@@ -121,6 +125,7 @@ function world(on: On, options: Options) {
   on('turn.complete', () => ({ text: '' }))
   on('prompt.read', () => ({ value: { text: w.box, cursor: 0 } }))
   on('prompt.submit', ($, e) => {
+    if (w.refusal !== undefined) return { drop: w.refusal }
     w.prompts.push(e.text)
     return { text: e.text }
   })
@@ -136,6 +141,8 @@ function world(on: On, options: Options) {
 }
 
 type Engine = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[0]
+/** Lets a scan the timer started, or a prompt not awaited, finish. */
+const settled = () => new Promise(resolve => setTimeout(resolve, 5))
 const idle = ($: Engine) => $.session.state({ status: 'idle' })
 const start = ($: Engine, cwd: string) => $.session.start({ cwd } as never)
 const nudgeFor = (id: string) => ({ origin: { kind: 'peer' as const }, text: `<cross-session-message from="uds:/tmp/x.sock" from-name="work-1" from-mode="prompting">\ninbox ${id}\n</cross-session-message>` })
@@ -381,4 +388,106 @@ test('with the inbox off the mod reads no store and shows no count', async ($, o
   expect(w.status).toBe(undefined)
   expect(w.writes).toEqual([])
   expect(w.prompts).toEqual([])
+})
+
+// What the review of this slice found, each pinned where it would have shown.
+test('the timer prompts only when the session was idle at the tick before too', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-timer' })
+  w.makeStore()
+  w.entry('2026-12-01-71a0', 'question', 'open')
+  await idle($)
+  await start($, '/store')
+  const tick = async () => {
+    await w.clock.advance(60_000)
+    await settled()
+  }
+
+  await tick()
+  expect(w.prompts).toEqual([])
+  await tick()
+  expect(w.prompts.length).toBe(1)
+
+  w.entry('2026-12-01-71a1', 'question', 'open')
+  await $.session.state({ status: 'busy' })
+  await tick()
+  await idle($)
+  await tick()
+  expect(w.prompts.length).toBe(1)
+  await tick()
+  expect(w.prompts.length).toBe(2)
+  expect(w.prompts[1]).toContain('2026-12-01-71a1')
+
+  // The timer stops with the session, and a clear is not its end.
+  w.entry('2026-12-01-71a2', 'question', 'open')
+  await $.session.end({ reason: 'clear', sessionId: w.id } as never)
+  await tick()
+  await tick()
+  expect(w.prompts.length).toBe(3)
+  w.entry('2026-12-01-71a3', 'question', 'open')
+  await $.session.end({ reason: 'logout', sessionId: w.id } as never)
+  await tick()
+  await tick()
+  expect(w.prompts.length).toBe(3)
+  expect(w.registry('fd-timer')).toBe(undefined)
+})
+
+test('a turn that was stopped or failed does not prompt, and a prompt that did not enter is tried again', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-turn' })
+  w.makeStore()
+  w.entry('2026-12-01-72a0', 'question', 'open')
+  await idle($)
+
+  await $.turn.complete({ ...done, isAborted: true, reason: 'aborted' })
+  await $.turn.complete({ ...done, reason: 'error' } as never)
+  expect(w.prompts).toEqual([])
+  expect(w.status).toBe('inbox 1')
+
+  w.refusal = 'another plugin said no'
+  await $.turn.complete(done)
+  await settled()
+  expect(w.prompts).toEqual([])
+  w.refusal = undefined
+  await $.turn.complete(done)
+  expect(w.prompts.length).toBe(1)
+})
+
+test('two scans at once prompt once', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-twice' })
+  w.makeStore()
+  w.entry('2026-12-01-73a0', 'question', 'open')
+  await idle($)
+  await Promise.all([$.session.receive(nudgeFor('2026-12-01-73a0')), $.turn.complete(done), $.session.receive(nudgeFor('2026-12-01-73a0'))])
+  expect(w.prompts.length).toBe(1)
+})
+
+test('a subagent’s post is nudged for and registers nothing; a resumed conversation is not prompted for another’s question', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-sub' })
+  w.makeStore()
+  w.registered('fd-live', { role: 'front-desk' })
+  w.entry('2026-12-01-74a0', 'question', 'answered')
+  await idle($)
+
+  w.reply = { inbox: 'on', id: '2026-12-01-74a0', kind: 'question', status: 'open' }
+  await $.tool.call({ tool: tool('post'), agentId: 'agent-1', kind: 'question', title: 't' } as never)
+  expect(w.sends).toEqual([{ to: 'fd-live', text: 'inbox 2026-12-01-74a0' }])
+  expect(w.writes).toEqual([])
+
+  await $.session.end({ reason: 'resume', sessionId: w.id } as never)
+  w.id = 'work-other-conversation'
+  await $.turn.complete(done)
+  expect(w.prompts).toEqual([])
+  expect(w.status).toBe('inbox 1')
+})
+
+test('the home directory is found as the server finds it, and the file written is the file removed', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-home', homeIn: 'USERPROFILE' })
+  w.makeStore()
+  await idle($)
+  await $.turn.complete(done)
+  expect(w.registry('work-home')).toEqual({ id: 'work-home', role: 'work', project: PROJECT, dir: REPO })
+
+  // The inbox is turned off while the session runs: its file still goes when it ends.
+  w.file(PREFS, 'inbox: off\n')
+  await $.session.end({ reason: 'logout', sessionId: w.id } as never)
+  expect(w.registry('work-home')).toBe(undefined)
 })

@@ -3,7 +3,7 @@
 
 import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.1.0' }
+export const SERVER = { name: 'inbox', version: '0.2.0' }
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5

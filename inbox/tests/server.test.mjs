@@ -37,7 +37,7 @@ test('the server lists four tools, each requiring cwd, and is off without the pr
   const server = start(home)
   try {
     const init = await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } })
-    assert.deepEqual(init.result, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'inbox', version: '0.1.0' } })
+    assert.deepEqual(init.result, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'inbox', version: '0.2.0' } })
     const { tools } = (await server.request('tools/list', {})).result
     assert.deepEqual(tools.map(t => t.name), ['post', 'answer', 'mine', 'wait'])
     for (const tool of tools) assert.ok(tool.inputSchema.required.includes('cwd'), `${tool.name} does not require cwd`)
