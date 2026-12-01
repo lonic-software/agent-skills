@@ -10,6 +10,9 @@ import type { Kind, Status } from '../core/index.mjs'
 /** Counts the mod's calls into the world below it, in every test. */
 let activity = 0
 
+/** Every call into the engine that the world below answers for the mod. */
+type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every'
+
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
 const HOME = '/home'
@@ -50,11 +53,25 @@ function world(on: On, options: Options) {
     const text = files.get(`/store/.sessions/${id}.json`)
     return text === undefined ? undefined : JSON.parse(text)
   }
+  /** Each of the mod's calls into the engine passes here on its way to its answer. */
+  function called(call: Call) {
+    activity += 1
+    if (w.rejecting === call) throw new Error(`${call} failed`)
+  }
+  /** The kit's clock answers `clock.every`; an event has one answer, so this goes in front of it. */
+  const onClock = ((name: string, ...rest: unknown[]) => {
+    const answer = rest.pop() as (...args: unknown[]) => unknown
+    const through = (...args: unknown[]) => {
+      if (name === 'clock.every') called('clock.every')
+      return answer(...args)
+    }
+    return (on as unknown as (name: string, ...rest: unknown[]) => unknown)(name, ...rest, through)
+  }) as unknown as On
   const w = {
     files,
     dirs,
     id: options.id,
-    clock: mock.clock(on),
+    clock: mock.clock(onClock),
     writes: [] as string[],
     /** Every path read, in order. */
     reads: [] as string[],
@@ -64,8 +81,8 @@ function world(on: On, options: Options) {
     held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void> },
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
-    /** The session's directory cannot be had, the next time it is asked for. */
-    hasNoCwd: false,
+    /** This call into the engine fails every time it is made. */
+    rejecting: undefined as Call | undefined,
     sends: [] as { to: string; text: string }[],
     gone: new Set<string>(),
     prompts: [] as string[],
@@ -90,12 +107,16 @@ function world(on: On, options: Options) {
     },
     registry,
   }
-  mock.env(on, options.env ?? { HOME })
+  const env: Record<string, string> = options.env ?? { HOME }
+  on('env.get', ($, e) => {
+    called('env.get')
+    return { value: env[e.name] }
+  })
   file(PREFS, `inbox: on\nstore: ${options.store ?? '/store'}\n`)
   file(`${REPO}/.git/config`, '[remote "origin"]\n\turl = https://github.com/acme/widgets.git\n')
 
   on('fs.read', async ($, e) => {
-    activity += 1
+    called('fs.read')
     w.reads.push(e.path)
     if (e.path === PREFS && w.held.prefs !== undefined) {
       const gate = w.held.prefs
@@ -107,7 +128,7 @@ function world(on: On, options: Options) {
     return { value: text }
   })
   on('fs.list', async ($, e) => {
-    activity += 1
+    called('fs.list')
     const dir = canon(e.path)
     const isEntries = dir === '/store/entries'
     if (isEntries) w.listings += 1
@@ -123,7 +144,7 @@ function world(on: On, options: Options) {
     return { value } as never
   })
   on('fs.stat', async ($, e) => {
-    activity += 1
+    called('fs.stat')
     const path = canon(e.path)
     if (path === '/store/.sessions' && w.held.sessions !== undefined) {
       const gate = w.held.sessions
@@ -135,7 +156,7 @@ function world(on: On, options: Options) {
     return { value: { kind, size: 1, mtimeMs: 1, isLink: false, ...(e.resolve ? { realPath: (options.real ?? (p => p))(e.path) } : {}) } }
   })
   on('fs.write', async ($, e) => {
-    activity += 1
+    called('fs.write')
     if (w.isRefusingWrites) throw new Error('fs.write failed: EROFS')
     if (w.held.write !== undefined) {
       const gate = w.held.write
@@ -148,30 +169,29 @@ function world(on: On, options: Options) {
     return { value: undefined }
   })
   on('fs.remove', ($, e) => {
-    activity += 1
+    called('fs.remove')
     if (!files.delete(canon(e.path))) throw missing('fs.remove')
     return { value: undefined }
   })
   on('session.id', () => {
-    activity += 1
+    called('session.id')
     return { value: w.id }
   })
   on('session.cwd', () => {
-    activity += 1
-    if (w.hasNoCwd) {
-      w.hasNoCwd = false
-      throw new Error('session.cwd failed')
-    }
+    called('session.cwd')
     return { value: options.cwd }
   })
-  on('session.info', () => ({ value: (options.platform === null ? {} : { platform: options.platform ?? 'macos' }) as never }))
+  on('session.info', () => {
+    called('session.info')
+    return { value: (options.platform === null ? {} : { platform: options.platform ?? 'macos' }) as never }
+  })
   on('session.start', ($, e) => ({ cwd: options.cwd }) as never)
   on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
   on('classic.SessionStart', () => ({}))
   on('session.receive', ($, e) => ({ text: e.text }))
   on('session.send', ($, e) => {
-    activity += 1
     w.sends.push({ to: e.to, text: e.text })
+    called('session.send')
     return w.gone.has(e.to) ? { isDelivered: false as const, reason: 'no live session has that id' } : { isDelivered: true as const }
   })
   on('turn.complete', () => ({ text: '' }))
@@ -180,7 +200,7 @@ function world(on: On, options: Options) {
     return { text: e.text }
   })
   on('ui.status', ($, e) => {
-    activity += 1
+    called('ui.status')
     w.status = e.text
     return { value: undefined }
   })
@@ -756,15 +776,66 @@ test('a registry write that fails or hangs holds back neither the count nor the 
   expect(w.registry('work-19x')).toBe(undefined)
 })
 
-test('a tool call goes on with the directory it came with where the session’s cannot be had', async ($, on) => {
-  const w = world(on, { cwd: REPO, id: 'work-19c' })
+// Clause 22: what the mod does when a call into the engine fails, every time it is made (C35).
+// A call the world gains has no row here until one is written.
+type Outcome = { status: string | undefined; nudged: boolean; registered: boolean }
+const fine: Outcome = { status: 'inbox 1', nudged: true, registered: true }
+const off: Outcome = { status: undefined, nudged: false, registered: false }
+const FAILURES: Record<Call, Outcome> = {
+  // The home directory cannot be told, or the preference file read: the inbox is off.
+  'session.info': off,
+  'env.get': off,
+  'fs.read': off,
+  // The store cannot be listed: no entries to count, and no registry files to nudge.
+  'fs.list': { status: undefined, nudged: false, registered: true },
+  // No path can be looked at: `.sessions` is not seen, so nothing is registered, and no entry file
+  // is accounted for, so nothing is counted. The front desk's registry file is still read and nudged.
+  'fs.stat': { status: undefined, nudged: true, registered: false },
+  'fs.write': { ...fine, registered: false },
+  'fs.remove': fine,
+  // The session has no role: no count and no file, and its post is still nudged for.
+  'session.cwd': { status: undefined, nudged: true, registered: false },
+  'session.id': { ...fine, registered: false },
+  'session.send': fine,
+  'ui.status': { ...fine, status: 'never shown' },
+  'clock.every': fine,
+}
+
+for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)) {
+  test(`with ${call} failing, the tool call returns, the end returns, and what does not need it goes on`, async ($, on) => {
+    const expected = FAILURES[call]
+    const id = `work-22-${call}`
+    const w = world(on, { cwd: REPO, id })
+    w.makeStore()
+    w.registered('fd-live', { role: 'front-desk' })
+    w.entry('2026-12-01-22a0', 'question', 'answered')
+    w.status = 'never shown'
+    w.rejecting = call
+
+    await start($, REPO)
+    w.reply = { inbox: 'on', id: '2026-12-01-22a0', kind: 'question', status: 'open' }
+    const ran = (await after($.tool.call({ tool: tool('post'), cwd: '/as/given', kind: 'question', title: 't' } as never))) as { text?: string }
+    expect(ran.text).toBe(JSON.stringify(w.reply))
+    expect(w.cwds).toEqual([call === 'session.cwd' ? '/as/given' : REPO])
+    expect(w.status).toBe(expected.status)
+    expect(w.sends).toEqual(expected.nudged ? [{ to: 'fd-live', text: '2026-12-01-22a0' }].map(send => ({ ...send, text: `inbox ${send.text}` })) : [])
+    expect(w.registry(id)).toEqual(expected.registered ? WORK(id) : undefined)
+
+    // The end returns, and removes the file wherever the removal itself can be made: also a file
+    // the mod does not remember, for a session whose directory cannot be had.
+    if (!expected.registered) w.registered(id, { role: 'work', project: PROJECT, dir: REPO })
+    expect(await returns(end($, w, 'other'))).toBe(true)
+    const isRemovable = call !== 'fs.remove' && FAILURES[call] !== off
+    expect(w.registry(id)).toEqual(isRemovable ? undefined : WORK(id))
+    expect(w.registry('fd-live')).toEqual(FRONT('fd-live'))
+  })
+}
+
+// Clause 23.
+test('a subagent’s tool call carries the directory the engine gives in the hook', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-23' })
   w.makeStore()
-  w.entry('2026-12-01-19c0', 'question', 'answered')
-  w.hasNoCwd = true
   w.reply = { inbox: 'on', role: 'work' }
-  const ran = (await after($.tool.call({ tool: tool('mine'), cwd: '/as/given' } as never))) as { text?: string }
-  expect(ran.text).toBe(JSON.stringify(w.reply))
-  expect(w.cwds).toEqual(['/as/given'])
-  // The hook went on to its end: a hook that failed is skipped whole, and would have scanned nothing.
-  expect(w.status).toBe('inbox 1')
+  await after($.tool.call({ tool: tool('mine'), agentId: 'agent-1', cwd: '/as/given' } as never))
+  expect(w.cwds).toEqual([REPO])
 })

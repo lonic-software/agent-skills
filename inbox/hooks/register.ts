@@ -37,7 +37,7 @@ let started = 0
 let shown = 0
 let isTickScanning = false
 
-type Where = { storeDir: string; at: string; sessions: string }
+type Where = { storeDir: string; sessions: string }
 type Seen = { where: Where; scanned: Scanned }
 
 /** The library's file access over `$.fs`, which rejects where the library expects null or []. */
@@ -66,7 +66,10 @@ const isFile = async (fs: ReadAccess, path: string) => (await fs.stat(path))?.ki
 const isDir = async (fs: ReadAccess, path: string) => (await fs.stat(path))?.kind === 'dir'
 const registryName = (id: string) => `${id}.json`
 
-/** Null when the inbox is off, or the home directory cannot be told. */
+/**
+ * The store, without the session's place in it: an end needs this much and no more. Null when the
+ * inbox is off, or the home directory cannot be told.
+ */
 async function place($: EngineInterface, fs: ReadAccess): Promise<Where | null> {
   const { platform } = await $.session.info()
   const home = homeDir(
@@ -77,7 +80,7 @@ async function place($: EngineInterface, fs: ReadAccess): Promise<Where | null> 
   const prefs = await readPrefs(fs, home)
   if (!prefs.on) return null
   const storeDir = await realDir(fs, prefs.store)
-  return { storeDir, at: await realDir(fs, await $.session.cwd()), sessions: layout(storeDir).sessions }
+  return { storeDir, sessions: layout(storeDir).sessions }
 }
 
 async function put($: EngineInterface, fs: ReadAccess, path: string, id: string, who: Who) {
@@ -104,9 +107,13 @@ function keep($: EngineInterface, fs: ReadAccess, where: Where, who: Who) {
 }
 
 /**
- * One scan: the store as read now and, for the session's own scans, the status-line count; the
- * registry file is asked for on the way. The role is the server's: the two paths compared. A call that is not the session's own (a subagent's) registers nothing and
- * shows nothing. It fails nothing: a store that is missing or unreadable reads as no entries.
+ * One scan: the store as read now and, for the session's own scans, the status-line count. The
+ * role is the server's, the two paths compared. The registry file is asked for and not waited for.
+ *
+ * A call that is not the session's own (a subagent's) registers nothing and shows nothing, and
+ * neither does a session whose directory cannot be had; the store is read for both, since a post's
+ * nudges need it. A scan fails nothing: a store that is missing or unreadable reads as no entries,
+ * and a scan that throws clears the count, so a count shown always comes from a store that was read.
  * No hook waits for one.
  */
 async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
@@ -114,7 +121,11 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
   const show = (text: string | undefined) => {
     if (!isOwn || turn < shown) return
     shown = turn
-    $.ui.status(text)
+    try {
+      $.ui.status(text)
+    } catch {
+      // nothing is shown; the scan goes on
+    }
   }
   try {
     const fs = access($)
@@ -123,15 +134,15 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
       show(undefined)
       return null
     }
-    const who: Who | null = !isOwn ? null : where.at === where.storeDir ? FRONT_DESK : { role: 'work', ...(await locate(fs, where.at)) }
+    const at = isOwn ? await sessionDir($) : undefined
+    const who: Who | null = at === undefined ? null : at === where.storeDir ? FRONT_DESK : { role: 'work', ...(await locate(fs, at)) }
     if (who !== null) keep($, fs, where, who)
     const scanned = await scan(fs, where.storeDir)
-    if (who !== null) {
-      const count = who.role === 'front-desk' ? scanned.entries.filter(entry => entry.status === 'open').length : workView(scanned, who).answered.length
-      show(count > 0 ? `inbox ${count}` : undefined)
-    }
+    const count = who === null ? 0 : who.role === 'front-desk' ? scanned.entries.filter(entry => entry.status === 'open').length : workView(scanned, who).answered.length
+    show(count > 0 ? `inbox ${count}` : undefined)
     return { where, scanned }
   } catch {
+    show(undefined)
     return null
   }
 }
@@ -177,7 +188,8 @@ function parse(text: string | null | undefined): Record<string, unknown> | null 
 /** Sends `inbox <id>` to every registered session `wants` picks. One that is gone loses its file. */
 async function nudge($: EngineInterface, where: Where, id: string, wants: (record: Record<string, unknown>) => boolean) {
   const fs = access($)
-  const me = await $.session.id()
+  // With no id of its own to leave out, the session may nudge itself: one scan.
+  const me = await $.session.id().catch(() => undefined)
   for (const { name } of await fs.list(where.sessions)) {
     const path = join(where.sessions, name)
     const record = name.endsWith('.json') ? parse(await fs.read(path)) : null
@@ -208,13 +220,18 @@ async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: st
 export const register: Register = on => {
   on('session.start', ($, e, next) => {
     ticking?.cancel()
-    ticking = $.clock.every(TICK_MS, () => {
-      if (isTickScanning) return
-      isTickScanning = true
-      void look($, true).finally(() => {
-        isTickScanning = false
+    ticking = undefined
+    try {
+      ticking = $.clock.every(TICK_MS, () => {
+        if (isTickScanning) return
+        isTickScanning = true
+        void look($, true).finally(() => {
+          isTickScanning = false
+        })
       })
-    })
+    } catch {
+      // no timer: the other scans go on
+    }
     ended = undefined
     void look($, true)
     return next(e)
