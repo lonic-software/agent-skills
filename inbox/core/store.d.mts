@@ -83,12 +83,19 @@ export type Who = { role: 'front-desk' } | ({ role: 'work' } & Place)
 /** The (id, status) pairs behind what `mine` returns to this caller. */
 export function statusPairs(scanned: Scanned, who: Who): Map<string, Status>
 
+/** What changed since `before`, and the pairs to compare the next scan with. */
+export function pairChanges(
+  before: Map<string, Status>,
+  scanned: Scanned,
+  who: Who,
+): { changes: { id: string; status: Status }[]; pairs: Map<string, Status> }
+
 export type Outcome = { entry: Entry; refused?: undefined } | { refused: string; entry?: undefined }
 export interface Store {
   post(args: { who: Place; kind: Kind; title: string; body?: string; item?: string; ref?: string }): Promise<Outcome>
   answer(args: { id: string; text?: string }): Promise<Outcome>
   ack(args: { id: string; who: Place; item?: string; take?: boolean }): Promise<Outcome>
-  /** False, and nothing written, while another call holds the project file's lock. */
+  /** False, and nothing written, while another call holds the project file's lock, or for a path that is not one line. */
   touchProject(place: Place): Promise<boolean>
 }
 export function createStore(deps: {

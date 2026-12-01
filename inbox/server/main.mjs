@@ -13,9 +13,13 @@ const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ..
 
 // Calls in flight, by request id, so a cancelled `wait` stops polling.
 const running = new Map()
+const inFlight = new Set()
+const REQUESTS = ['initialize', 'ping', 'tools/list', 'tools/call']
 
 async function handle(m) {
   const isRequest = m.id !== undefined && m.id !== null
+  // A message with no id is a notification: it gets no response, so it runs no tool either.
+  if (!isRequest && REQUESTS.includes(m.method)) return
   if (m.method === 'initialize') {
     const protocolVersion = typeof m.params?.protocolVersion === 'string' ? m.params.protocolVersion : '2025-06-18'
     send({ id: m.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: SERVER } })
@@ -43,12 +47,21 @@ createInterface({ input: process.stdin }).on('line', line => {
   try {
     message = JSON.parse(line)
   } catch {
+    send({ id: null, error: { code: -32700, message: 'the line is not JSON' } })
     return
   }
   if (message === null || typeof message !== 'object') return
-  handle(message).catch(err => {
-    if (message.id !== undefined && message.id !== null) send({ id: message.id, error: { code: -32603, message: String(err?.message ?? err) } })
-  })
+  const done = handle(message)
+    .catch(err => {
+      if (message.id !== undefined && message.id !== null) send({ id: message.id, error: { code: -32603, message: String(err?.message ?? err) } })
+    })
+    .finally(() => inFlight.delete(done))
+  inFlight.add(done)
 })
 
-process.stdin.on('end', () => process.exit(0))
+// When the client goes away, a call that is changing an entry finishes first; a `wait` is told to stop.
+process.stdin.on('end', async () => {
+  for (const abort of running.values()) abort.abort()
+  await Promise.allSettled([...inFlight])
+  process.stdout.write('', () => process.exit(0))
+})

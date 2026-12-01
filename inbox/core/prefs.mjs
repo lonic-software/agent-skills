@@ -7,6 +7,8 @@
 //
 //   github.com/acme/widgets:
 //     parked: queue
+//
+// A `#` at the start of a line or after a space begins a comment.
 
 import { isAbsolute, join, normalize } from './project.mjs'
 
@@ -27,7 +29,8 @@ const parkedValue = v => (v === 'inbox' || v === 'queue' ? v : null)
 export function parsePrefs(text, home) {
   const prefs = { on: false, store: defaultStore(home), parked: 'inbox', projects: {} }
   let block = null
-  for (const line of (text ?? '').split(/\r?\n/)) {
+  for (const raw of (text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s+)#.*$/, '')
     if (line.trim() === '') continue
     if (/^\s/.test(line)) {
       const field = /^\s+([A-Za-z-]+):\s*(.*?)\s*$/.exec(line)

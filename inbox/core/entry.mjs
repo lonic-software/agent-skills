@@ -19,8 +19,14 @@ export function isAnswerHeading(line) {
   return /^ {0,3}##[ \t]+answer[ \t]*#*[ \t]*$/i.test(line)
 }
 
+// Anything some editor or renderer shows as a new line, so a heading cannot hide behind one.
 export function hasAnswerHeading(text) {
-  return text.split(/\r?\n/).some(isAnswerHeading)
+  return text.split(/\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/).some(isAnswerHeading)
+}
+
+/** Text that can be a frontmatter value: no line break and no control character but a tab. */
+export function isOneLine(v) {
+  return typeof v === 'string' && !/[\u0000-\u0008\u000a-\u001f\u007f\u0085\u2028\u2029]/.test(v)
 }
 
 /** Text with `\n` line ends and no blank lines at either end; what is between is kept as written. */
@@ -56,13 +62,13 @@ function readValue(raw) {
  * @returns {{ ok: true, entry: object } | { ok: false, reason: string }}
  */
 export function parseEntry(text) {
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/)
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   if (lines[0]?.trim() !== '---') return { ok: false, reason: 'no frontmatter' }
   const close = lines.findIndex((line, i) => i > 0 && line.trim() === '---')
   if (close < 0) return { ok: false, reason: 'the frontmatter is not closed' }
   const entry = { extra: [] }
   for (const line of lines.slice(1, close)) {
-    const field = /^([A-Za-z_][\w-]*):(?:[ \t]+(.*))?$/.exec(line)
+    const field = /^([A-Za-z_][\w-]*):(?:[ \t]+([\s\S]*))?$/.exec(line)
     if (field && KEYS.includes(field[1]) && !(field[1] in entry)) entry[field[1]] = readValue(field[2] ?? '')
     else entry.extra.push(line)
   }
@@ -70,6 +76,7 @@ export function parseEntry(text) {
   if (!KINDS.includes(entry.kind)) return { ok: false, reason: `unknown kind "${entry.kind ?? ''}"` }
   if (!STATUSES.includes(entry.status)) return { ok: false, reason: `unknown status "${entry.status ?? ''}"` }
   for (const key of KEYS) entry[key] ??= ''
+  if (!KEYS.every(key => isOneLine(entry[key]))) return { ok: false, reason: 'a frontmatter value has a control character' }
   const rest = lines.slice(close + 1)
   const heading = rest.findIndex(isAnswerHeading)
   entry.body = trimBlankLines((heading < 0 ? rest : rest.slice(0, heading)).join('\n'))
@@ -77,8 +84,13 @@ export function parseEntry(text) {
   return { ok: true, entry }
 }
 
-/** The file text of an entry. Keys with no value are left out; lines it did not understand are kept. */
+/**
+ * The file text of an entry. Keys with no value are left out; lines it did not understand are
+ * kept. It throws for a value that is not one line: such a value would end the frontmatter early
+ * and put its own text into the body or under the Answer heading.
+ */
 export function serializeEntry(entry) {
+  for (const key of KEYS) if (!isOneLine(String(entry[key] ?? ''))) throw new Error(`an entry's ${key} must be one line`)
   const head = KEYS.filter(key => (entry[key] ?? '') !== '').map(key => `${key}: ${writeValue(String(entry[key]))}`)
   const body = trimBlankLines(entry.body ?? '')
   const answer = trimBlankLines(entry.answer ?? '')

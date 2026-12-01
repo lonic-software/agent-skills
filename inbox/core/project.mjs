@@ -116,7 +116,8 @@ export function projectSlug(key) {
  * The checkout and project of a directory. The checkout is the top level of the git work tree
  * that contains it, found as git finds it (the nearest `.git` going up), or the directory itself
  * outside git. The project is the origin remote as `host/owner/repo`, or with no usable remote
- * the main checkout's path, so every work tree of one repository has one key.
+ * the main checkout's path, so every work tree of one repository has one key. Work trees of a
+ * bare repository have no main checkout; their key is the repository's own directory.
  *
  * It reads `.git` and the repository's `config` only: `insteadOf` rewrites, included config
  * files and `GIT_DIR` are not followed.
@@ -128,18 +129,20 @@ export async function locate(fs, cwd) {
     const dot = join(d, '.git')
     const st = await fs.stat(dot)
     let common = null
+    let linked = false
     if (st?.kind === 'dir') common = dot
     else if (st?.kind === 'file') {
       const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec((await fs.read(dot)) ?? '')
       if (gitdir) {
         const gitDir = normalize(isAbsolute(gitdir[1]) ? gitdir[1] : join(d, gitdir[1]))
         const shared = ((await fs.read(join(gitDir, 'commondir'))) ?? '').trim()
-        common = shared === '' ? gitDir : normalize(isAbsolute(shared) ? shared : join(gitDir, shared))
+        linked = shared !== ''
+        common = linked ? normalize(isAbsolute(shared) ? shared : join(gitDir, shared)) : gitDir
       }
     }
     if (common !== null) {
       const remote = normalizeRemote(originUrl(await fs.read(join(common, 'config'))))
-      return { dir: d, project: remote ?? (basename(common) === '.git' ? dirname(common) : d) }
+      return { dir: d, project: remote ?? (basename(common) === '.git' ? dirname(common) : linked ? common : d) }
     }
     if (dirname(d) === d) break
   }

@@ -1,7 +1,7 @@
 // The four inbox tools, over the core library. Nothing here touches stdio or node:fs, so the
 // tests call the tools with a file layer and a clock of their own.
 
-import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, isWithin, locate, needsUser, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
+import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, isWithin, locate, needsUser, pairChanges, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
 
 export const SERVER = { name: 'inbox', version: '0.1.0' }
 
@@ -87,8 +87,18 @@ const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * @param {{ fs: import('../core/index.mjs').WriteAccess, home: string, now?: () => Date, sleep?: (ms: number) => Promise<void>, randomHex?: () => string, pollMs?: number }} deps
  */
 export function createTools({ fs, home, now = () => new Date(), sleep = defaultSleep, randomHex, pollMs = 2000 }) {
-  // The (project, checkout) pairs this process has already written to their project file.
+  // The (project, checkout) pairs this process has already written to their project file. The
+  // file is a record of where the user's projects are, so failing to write it fails no call.
   const touched = new Set()
+  async function touch(store, who) {
+    const key = `${who.project}\0${who.dir}`
+    if (touched.has(key)) return
+    try {
+      if (await store.touchProject(who)) touched.add(key)
+    } catch {
+      // tried again at this process's next call
+    }
+  }
 
   const handlers = {
     async post({ args, who, store }) {
@@ -129,16 +139,16 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
       const minutes = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), MAX_WAIT_MINUTES) : MAX_WAIT_MINUTES
       const started = now().getTime()
       const deadline = started + minutes * 60_000
-      const before = statusPairs(await scan(fs, storeDir), who)
+      const cancelled = new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }))
+      let known = statusPairs(await scan(fs, storeDir), who)
       for (;;) {
         const left = deadline - now().getTime()
         if (left <= 0 || signal?.aborted) break
-        await sleep(Math.min(pollMs, left))
-        const after = statusPairs(await scan(fs, storeDir), who)
-        const changes = []
-        for (const [id, status] of after) if (before.get(id) !== status) changes.push({ id, status })
-        for (const id of before.keys()) if (!after.has(id)) changes.push({ id, status: 'done' })
+        await Promise.race([sleep(Math.min(pollMs, left)), cancelled])
+        if (signal?.aborted) break
+        const { changes, pairs } = pairChanges(known, await scan(fs, storeDir), who)
         if (changes.length > 0) return reply({ inbox: 'on', changed: true, changes, next: 'call mine' })
+        known = pairs
       }
       return reply({ inbox: 'on', changed: false, waited_seconds: Math.round((now().getTime() - started) / 1000) })
     },
@@ -155,18 +165,15 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
         if (typeof args.cwd !== 'string' || !isAbsolute(args.cwd)) {
           return refuse('cwd is required: pass your working directory as an absolute path. Nothing was read or written')
         }
+        if ((await fs.stat(args.cwd))?.kind !== 'dir') return refuse(`cwd is required, and ${JSON.stringify(args.cwd)} is not a directory. Nothing was written`)
         await ensureStore(fs, prefs.store)
         const storeDir = await realDir(fs, prefs.store)
         const store = createStore({ fs, dir: storeDir, now, sleep, ...(randomHex ? { randomHex } : {}) })
         const at = await realDir(fs, args.cwd)
-        let who
-        if (isWithin(storeDir, at)) who = { role: 'front-desk' }
-        else {
-          who = { role: 'work', ...(await locate(fs, at)) }
-          const key = `${who.project}\0${who.dir}`
-          if (!touched.has(key) && (await store.touchProject(who))) touched.add(key)
-        }
-        return await handlers[name]({ args, who, store, storeDir, signal })
+        const who = isWithin(storeDir, at) ? { role: 'front-desk' } : { role: 'work', ...(await locate(fs, at)) }
+        const result = await handlers[name]({ args, who, store, storeDir, signal })
+        if (who.role === 'work' && !result.isError) await touch(store, who)
+        return result
       } catch (err) {
         return reply({ refused: `the inbox failed: ${err?.message ?? err}` }, true)
       }

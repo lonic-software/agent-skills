@@ -9,8 +9,8 @@
 // entry is the server's alone: every change takes the entry's lock, reads the entry again, checks
 // the state it starts from, writes a temporary file and renames it into place.
 
-import { ID_RE, KINDS, hasAnswerHeading, needsUser, parseEntry, serializeEntry, trimBlankLines } from './entry.mjs'
-import { join, projectSlug } from './project.mjs'
+import { ID_RE, KINDS, hasAnswerHeading, isOneLine, needsUser, parseEntry, serializeEntry, trimBlankLines } from './entry.mjs'
+import { basename, join, projectSlug } from './project.mjs'
 
 export const STALE_LOCK_MS = 30_000
 const LOCK_TRIES = 20
@@ -55,8 +55,9 @@ export async function ensureStore(fs, dir) {
 
 /**
  * Reads every entry file. Each `.md` name in `entries/` comes back either as an entry (open or
- * answered) or as unreadable with the reason: none is passed over. A file that is gone by the
- * time it is read was moved by a tool in between, and is no longer there to account for.
+ * answered) or as unreadable with the reason, a failed read included: none is passed over. A file
+ * that is gone by the time it is read was moved by a tool in between, and is no longer there to
+ * account for.
  * @returns {Promise<{ entries: object[], unreadable: { path: string, reason: string }[] }>}
  */
 export async function scan(fs, dir) {
@@ -71,7 +72,13 @@ export async function scan(fs, dir) {
       unreadable.push({ path, reason: 'not a regular file' })
       continue
     }
-    const text = await fs.read(path)
+    let text
+    try {
+      text = await fs.read(path)
+    } catch (err) {
+      unreadable.push({ path, reason: `it could not be read (${err?.code ?? err?.message ?? err})` })
+      continue
+    }
     if (text === null) continue
     const parsed = parseEntry(text)
     if (!parsed.ok) unreadable.push({ path, reason: parsed.reason })
@@ -132,7 +139,25 @@ export function statusPairs(scanned, who) {
   return pairs
 }
 
-const oneLine = v => typeof v === 'string' && !/[\r\n]/.test(v)
+/**
+ * What changed since `before`, and the pairs to compare the next scan with. An id that is new, or
+ * has another status, is a change; so is one whose file has left `entries/`, reported as done. An
+ * id whose file is still there but cannot be read just now keeps the status it had: a file an
+ * editor is halfway through saving is not a change.
+ * @param {Map<string, string>} before
+ */
+export function pairChanges(before, scanned, who) {
+  const pairs = statusPairs(scanned, who)
+  const held = new Set(scanned.unreadable.map(u => basename(u.path).replace(/\.md$/, '')))
+  const changes = []
+  for (const [id, status] of pairs) if (before.get(id) !== status) changes.push({ id, status })
+  for (const [id, status] of before) {
+    if (pairs.has(id)) continue
+    if (held.has(id)) pairs.set(id, status)
+    else changes.push({ id, status: 'done' })
+  }
+  return { changes, pairs }
+}
 
 /**
  * The operations that change the store. Each answers `{ refused: reason }` and changes nothing,
@@ -201,10 +226,12 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
     /** Creates an open entry and answers `{ entry }`. */
     async post({ who, kind, title, body = '', item = '', ref = '' }) {
       if (!KINDS.includes(kind)) return { refused: `kind must be one of ${KINDS.join(', ')}` }
-      if (!oneLine(title) || title.trim() === '') return { refused: 'title must be one line of text' }
+      if (!isOneLine(title) || title.trim() === '') return { refused: 'title must be one line of text' }
       if (typeof body !== 'string') return { refused: 'body must be text' }
+      if (!isOneLine(who.project) || !isOneLine(who.dir)) return { refused: 'the caller\'s directory and project must each be one line: a path with a line break cannot post' }
+      body = body.replace(/\r\n?/g, '\n')
       if (hasAnswerHeading(body)) return { refused: 'the body has a line "## Answer": that section holds only the user\'s answer, so a body may not carry one' }
-      if (!oneLine(item) || !oneLine(ref)) return { refused: 'item and ref must each be one line' }
+      if (!isOneLine(item) || !isOneLine(ref)) return { refused: 'item and ref must each be one line' }
       const created = now().toISOString()
       for (let draw = 0; draw < ID_DRAWS; draw++) {
         const id = `${created.slice(0, 10)}-${randomHex()}`
@@ -254,9 +281,10 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
 
     /**
      * Adds a checkout to its project's file and stamps when it was last seen. Answers false, and
-     * writes nothing, while another call holds the file's lock.
+     * writes nothing, while another call holds the file's lock, and for a path that is not one line.
      */
     async touchProject({ project, dir: checkout }) {
+      if (!isOneLine(project) || !isOneLine(checkout)) return false
       const slug = projectSlug(project)
       const path = join(at.projects, `${slug}.md`)
       const locked = await withLock(`project-${slug}`, async () => {

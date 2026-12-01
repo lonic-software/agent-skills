@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -64,4 +64,29 @@ test('the server lists four tools, each requiring cwd, and is off without the pr
   } finally {
     await server.stop()
   }
+})
+
+test('a call in flight when the client goes away still finishes and is answered; a message with no id runs nothing', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-server-')))
+  mkdirSync(join(home, '.claude', 'lonic'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'lonic', 'inbox.md'), 'inbox: on\n')
+  const work = join(home, 'work')
+  mkdirSync(work)
+  const child = spawn(process.execPath, [MAIN], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const lines = []
+  createInterface({ input: child.stdout }).on('line', line => lines.push(JSON.parse(line)))
+  const post = { name: 'post', arguments: { cwd: work, kind: 'report', title: 't', body: 'b' } }
+  child.stdin.write('this is not JSON\n')
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', params: post }) + '\n')
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait', arguments: { cwd: work, minutes: 5 } } }) + '\n')
+  child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: post }) + '\n')
+  const started = Date.now()
+  await new Promise(resolve => child.on('exit', resolve))
+  assert.ok(Date.now() - started < 5000, 'the pending wait kept the server alive')
+
+  assert.deepEqual(lines[0], { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'the line is not JSON' } })
+  assert.deepEqual(lines.map(m => m.id).sort(), [1, 2, null])
+  const posted = JSON.parse(lines.find(m => m.id === 2).result.content[0].text)
+  const entries = readdirSync(join(home, '.claude', 'lonic', 'inbox', 'entries'))
+  assert.deepEqual(entries, [`${posted.id}.md`], 'the id-less call posted an entry, or the answered one did not')
 })

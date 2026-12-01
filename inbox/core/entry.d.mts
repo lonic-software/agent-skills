@@ -26,6 +26,9 @@ export const ID_RE: RegExp
 export function needsUser(kind: string): boolean
 export function isAnswerHeading(line: string): boolean
 export function hasAnswerHeading(text: string): boolean
+/** Text that can be a frontmatter value: no line break and no control character but a tab. */
+export function isOneLine(v: unknown): v is string
 export function trimBlankLines(text: string): string
 export function parseEntry(text: string): { ok: true; entry: Entry } | { ok: false; reason: string }
+/** Throws for a frontmatter value that is not one line. */
 export function serializeEntry(entry: Entry): string

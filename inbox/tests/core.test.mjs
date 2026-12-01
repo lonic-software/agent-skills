@@ -54,6 +54,17 @@ test('a checkout is the git top level, and work trees of one repository share a 
   assert.equal((await locate(nodeFs, main)).project, 'github.com/acme/widgets')
   assert.equal((await locate(nodeFs, join(root, 'slot'))).project, 'github.com/acme/widgets')
 
+  // Work trees of a bare repository have no main checkout: they share the repository's directory.
+  const bare = join(root, 'bare.git')
+  git(root, 'init', '-q', '--bare', bare)
+  git(root, 'clone', '-q', bare, join(root, 'seed'))
+  git(join(root, 'seed'), 'commit', '-q', '--allow-empty', '-m', 'init')
+  git(join(root, 'seed'), 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+  git(bare, 'worktree', 'add', '-q', join(root, 'a'), 'main')
+  git(bare, 'worktree', 'add', '-q', '-b', 'b', join(root, 'b'), 'main')
+  assert.deepEqual(await locate(nodeFs, join(root, 'a')), { dir: join(root, 'a'), project: bare })
+  assert.deepEqual(await locate(nodeFs, join(root, 'b')), { dir: join(root, 'b'), project: bare })
+
   // Outside git, the directory is its own checkout and project.
   const plain = join(root, 'plain')
   mkdirSync(plain)
@@ -71,6 +82,13 @@ test('the preference file: off unless it says on, with a store path and per-proj
   assert.equal(parkedFor(prefs, '/srv/local'), 'queue')
   assert.equal(parkedFor(prefs, 'github.com/else/where'), 'queue')
   assert.equal(parsePrefs('inbox: on\nstore: relative/path\n', '/h').store, '/h/.claude/lonic/inbox')
+  assert.equal(parsePrefs('inbox: on   # for now\n# inbox: off\n', '/h').on, true)
+})
+
+test("the README's example preference file means what the README says", () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
+  const example = /Create `~\/\.claude\/lonic\/inbox\.md`:\n\n```\n([\s\S]*?)```/.exec(readme)[1]
+  assert.deepEqual(parsePrefs(example, '/h'), { on: true, store: '/h/.claude/lonic/inbox', parked: 'inbox', projects: { 'github.com/acme/widgets': { parked: 'queue' } } })
 })
 
 test('an entry keeps its text, its unknown lines and awkward values through a rewrite', () => {
@@ -112,6 +130,8 @@ test('an entry keeps its text, its unknown lines and awkward values through a re
 
   assert.deepEqual(parseEntry('no frontmatter'), { ok: false, reason: 'no frontmatter' })
   assert.equal(parseEntry('---\nid: 2026-12-01-0a1b\nkind: question\nstatus: pending\n---\n').ok, false)
+  assert.equal(parseEntry(text.replace('dir: /work/widgets', 'dir: /work/wid\rgets')).reason, 'a frontmatter value has a control character')
+  assert.equal(parseEntry(text.replace('dir: /work/widgets', 'dir: /work/wid\tgets')).entry.dir, '/work/wid\tgets')
 })
 
 test('the file layer answers null, false and [] where a file is not there', async () => {
