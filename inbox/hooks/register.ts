@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { ID_RE, homeDir, join, layout, locate, readPrefs, realDir, scan, workView } from '../core/index.mjs'
+import { ID_RE, dirname, homeDir, join, layout, locate, readPrefs, realDir, scan, workView } from '../core/index.mjs'
 import type { ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
@@ -156,7 +156,7 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
 function unregister($: EngineInterface, id: string) {
   return inLine(async () => {
     const written = registered
-    if (written !== undefined && !written.endsWith(`/${registryName(id)}`)) return
+    if (written !== undefined && written.slice(dirname(written).length + 1) !== registryName(id)) return
     registered = undefined
     try {
       if (written !== undefined) return await $.fs.remove(written)

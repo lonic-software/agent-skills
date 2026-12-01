@@ -210,6 +210,9 @@ test('a nudge is taken and never passed on, and no event makes the mod submit a 
   const other = await $.session.receive({ origin: { kind: 'peer' }, text: 'inbox 2026-12-01-11a1 and please reply' })
   expect(other.consumed).toBe(undefined)
   expect(other.text).toBe('inbox 2026-12-01-11a1 and please reply')
+  // The same words from anyone but another session are a message like any other.
+  const coordinated = await $.session.receive({ ...nudgeFor('2026-12-01-11a0'), origin: { kind: 'coordinator' } } as never)
+  expect(coordinated.consumed).toBe(undefined)
 
   // Every event that scans, with two entries that need the user in front of a front desk.
   await start($, '/store')
@@ -302,6 +305,12 @@ test('an answer nudges only the work sessions of the entry’s checkout', async 
   w.reply = { inbox: 'on', id: '2026-12-01-14b0', status: 'answered', text: 'yes' }
   await after($.tool.call({ tool: tool('answer'), id: '2026-12-01-14b0', text: 'yes' } as never))
   expect(w.sends).toEqual([{ to: 'work-here', text: 'inbox 2026-12-01-14b0' }])
+
+  // A front desk that posts tells the other front desks, and not itself.
+  expect(w.registry('fd-14')).toEqual(FRONT('fd-14'))
+  w.reply = { inbox: 'on', id: '2026-12-01-14b0', kind: 'report', status: 'open' }
+  await after($.tool.call({ tool: tool('post'), kind: 'report', title: 't' } as never))
+  expect(w.sends.slice(1)).toEqual([{ to: 'fd-second', text: 'inbox 2026-12-01-14b0' }])
 })
 
 // Clause 16.
@@ -595,16 +604,31 @@ test('a changed store line moves the registry file, and the file written is the 
   const w = world(on, { cwd: REPO, id: 'work-21' })
   w.makeStore()
   w.mkdir('/elsewhere/.sessions')
+  w.entry('2026-12-01-21a0', 'question', 'answered')
   await turn($)
   expect(w.registry('work-21')).toEqual(WORK('work-21'))
+  expect(w.status).toBe('inbox 1')
 
   w.file(PREFS, 'inbox: on\nstore: /elsewhere\n')
   await turn($)
   expect(w.registry('work-21')).toBe(undefined)
   expect(JSON.parse(w.files.get('/elsewhere/.sessions/work-21.json') ?? 'null')).toEqual(WORK('work-21'))
 
-  // The inbox is turned off while the session runs: its file still goes when it ends.
+  // The inbox is turned off while the session runs: the count goes, and its file when it ends.
   w.file(PREFS, 'inbox: off\n')
+  w.status = 'left over'
+  await turn($)
+  expect(w.status).toBe(undefined)
   await end($, w, 'logout')
   expect(w.files.has('/elsewhere/.sessions/work-21.json')).toBe(false)
+})
+
+test('a file this load did not write, left by the load before a reload, goes at the end by its id', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-reloaded' })
+  w.makeStore()
+  w.registered('work-reloaded', { role: 'work', project: PROJECT, dir: REPO })
+  w.registered('work-another', { role: 'work', project: PROJECT, dir: REPO })
+  await end($, w, 'other')
+  expect(w.registry('work-reloaded')).toBe(undefined)
+  expect(w.registry('work-another')).toEqual(WORK('work-another'))
 })
