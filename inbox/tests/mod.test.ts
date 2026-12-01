@@ -684,13 +684,24 @@ test('a changed store line moves the registry file, and the file written is the 
   expect(w.registry('work-21')).toBe(undefined)
   expect(JSON.parse(w.files.get('/elsewhere/.sessions/work-21.json') ?? 'null')).toEqual(WORK('work-21'))
 
+  // A previous file that cannot be removed stays, and does not stop the new one or the count.
+  w.mkdir('/third/.sessions')
+  w.file(PREFS, 'inbox: on\nstore: /third\n')
+  w.rejecting = 'fs.remove'
+  w.status = 'left over'
+  await turn($)
+  w.rejecting = undefined
+  expect(JSON.parse(w.files.get('/third/.sessions/work-21.json') ?? 'null')).toEqual(WORK('work-21'))
+  expect(w.files.has('/elsewhere/.sessions/work-21.json')).toBe(true)
+  expect(w.status).toBe(undefined)
+
   // The inbox is turned off while the session runs: the count goes, and its file when it ends.
   w.file(PREFS, 'inbox: off\n')
   w.status = 'left over'
   await turn($)
   expect(w.status).toBe(undefined)
   await end($, w, 'logout')
-  expect(w.files.has('/elsewhere/.sessions/work-21.json')).toBe(false)
+  expect(w.files.has('/third/.sessions/work-21.json')).toBe(false)
 })
 
 // Clause 18, the end in each state of what the mod remembers writing.
@@ -777,37 +788,44 @@ test('a registry write that fails or hangs holds back neither the count nor the 
 })
 
 // Clause 22: what the mod does when a call into the engine fails, every time it is made (C35).
-// A call the world gains has no row here until one is written.
-type Outcome = { status: string | undefined; nudged: boolean; registered: boolean }
-const fine: Outcome = { status: 'inbox 1', nudged: true, registered: true }
-const off: Outcome = { status: undefined, nudged: false, registered: false }
+// `swept` is whether the registry file of a session that is gone was removed after its nudge.
+type Outcome = { status: string | undefined; nudged: boolean; registered: boolean; swept: boolean }
+const fine: Outcome = { status: 'inbox 1', nudged: true, registered: true, swept: true }
+const off: Outcome = { status: undefined, nudged: false, registered: false, swept: false }
 const FAILURES: Record<Call, Outcome> = {
   // The home directory cannot be told, or the preference file read: the inbox is off.
   'session.info': off,
   'env.get': off,
   'fs.read': off,
   // The store cannot be listed: no entries to count, and no registry files to nudge.
-  'fs.list': { status: undefined, nudged: false, registered: true },
-  // No path can be looked at: `.sessions` is not seen, so nothing is registered, and no entry file
-  // is accounted for, so nothing is counted. The front desk's registry file is still read and nudged.
-  'fs.stat': { status: undefined, nudged: true, registered: false },
+  'fs.list': { status: undefined, nudged: false, registered: true, swept: false },
+  // No path can be looked at. `.sessions` is not seen, so nothing is registered; `.git` is not
+  // seen, so the session is taken for a work session of its bare directory, which no entry here
+  // names, and nothing is counted. The registry files are still read and nudged.
+  'fs.stat': { status: undefined, nudged: true, registered: false, swept: true },
   'fs.write': { ...fine, registered: false },
-  'fs.remove': fine,
+  'fs.remove': { ...fine, swept: false },
   // The session has no role: no count and no file, and its post is still nudged for.
-  'session.cwd': { status: undefined, nudged: true, registered: false },
+  'session.cwd': { status: undefined, nudged: true, registered: false, swept: true },
   'session.id': { ...fine, registered: false },
-  'session.send': fine,
+  // Every send is tried, none arrives, and a send that failed removes no file.
+  'session.send': { ...fine, swept: false },
   'ui.status': { ...fine, status: 'never shown' },
   'clock.every': fine,
 }
 
+// Its enforcer is `mod-calls.test.mjs`: every call the mod's source makes into the engine has a
+// row here, and no other.
 for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)) {
   test(`with ${call} failing, the tool call returns, the end returns, and what does not need it goes on`, async ($, on) => {
     const expected = FAILURES[call]
     const id = `work-22-${call}`
     const w = world(on, { cwd: REPO, id })
     w.makeStore()
-    w.registered('fd-live', { role: 'front-desk' })
+    // The session that is gone is listed first: what its nudge fails at must not stop the next.
+    w.registered('fd-0-gone', { role: 'front-desk' })
+    w.registered('fd-1-live', { role: 'front-desk' })
+    w.gone.add('fd-0-gone')
     w.entry('2026-12-01-22a0', 'question', 'answered')
     w.status = 'never shown'
     w.rejecting = call
@@ -820,7 +838,9 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     expect(ran.text).toBe(JSON.stringify(w.reply))
     expect(w.cwds).toEqual([call === 'session.cwd' ? '/as/given' : REPO])
     expect(w.status).toBe(expected.status)
-    expect(w.sends).toEqual(expected.nudged ? [{ to: 'fd-live', text: '2026-12-01-22a0' }].map(send => ({ ...send, text: `inbox ${send.text}` })) : [])
+    // `sends` holds every send that was tried, in order.
+    expect(w.sends).toEqual(expected.nudged ? [{ to: 'fd-0-gone', text: 'inbox 2026-12-01-22a0' }, { to: 'fd-1-live', text: 'inbox 2026-12-01-22a0' }] : [])
+    expect(w.registry('fd-0-gone')).toEqual(expected.swept ? undefined : FRONT('fd-0-gone'))
     expect(w.registry(id)).toEqual(expected.registered ? WORK(id) : undefined)
 
     // The end returns, and removes the file wherever the removal itself can be made: also a file
@@ -829,12 +849,14 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     expect(await returns(end($, w, 'other'))).toBe(true)
     const isRemovable = call !== 'fs.remove' && FAILURES[call] !== off
     expect(w.registry(id)).toEqual(isRemovable ? undefined : WORK(id))
-    expect(w.registry('fd-live')).toEqual(FRONT('fd-live'))
+    expect(w.registry('fd-1-live')).toEqual(FRONT('fd-1-live'))
   })
 }
 
 // Clause 23.
-test('a subagent’s tool call carries the directory the engine gives in the hook', async ($, on) => {
+// The world here answers one directory to every caller, so this pins that the hook's answer
+// replaces the `cwd` the call came with, and not whose directory the engine gives a subagent.
+test('a subagent’s tool call has its cwd replaced by what the engine answers in the hook', async ($, on) => {
   const w = world(on, { cwd: REPO, id: 'work-23' })
   w.makeStore()
   w.reply = { inbox: 'on', role: 'work' }
