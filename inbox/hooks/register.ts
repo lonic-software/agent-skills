@@ -88,36 +88,24 @@ async function put($: EngineInterface, fs: ReadAccess, path: string, id: string,
 }
 
 /**
- * Keeps the session's registry file where the store has a `.sessions` directory, and answers the
- * session's role as the server decides it. The tools make the store; `$.fs.write` would make it
- * too, so nothing is written until that directory is there.
+ * Asks that the session's registry file exist, where the store has a `.sessions` directory. The
+ * tools make the store; `$.fs.write` would make it too, so nothing is written until that directory
+ * is there. No scan waits for this, and a write that fails stops nothing.
  *
  * The session id is read here, in the link, and not when the scan started: a scan can be under
  * way when the session ends or a clear changes the id.
  */
-function keep($: EngineInterface, fs: ReadAccess, where: Where, found: Who): Promise<Who> {
-  return inLine(async () => {
-    if (!(await isDir(fs, where.sessions))) return found
+function keep($: EngineInterface, fs: ReadAccess, where: Where, who: Who) {
+  void inLine(async () => {
+    if (!(await isDir(fs, where.sessions))) return
     const id = await $.session.id()
-    if (id === ended) return found
-    let who = found
-    const file = join(where.sessions, registryName(id))
-    if (who.role === 'work') {
-      // Two spellings of one directory can compare unequal: a path in another letter case keeps its
-      // spelling here. So the file written through the store's path is looked for through this
-      // session's own directory, and found there only when the two are one directory.
-      const own = join(where.at, '.sessions', registryName(id))
-      if (!(await isFile(fs, own))) await put($, fs, file, id, who)
-      if (await isFile(fs, own)) who = FRONT_DESK
-    }
-    await put($, fs, file, id, who)
-    return who
-  })
+    if (id !== ended) await put($, fs, join(where.sessions, registryName(id)), id, who)
+  }).catch(() => {})
 }
 
 /**
- * One scan: the store as read now and, for the session's own scans, its registry file and the
- * status-line count. A call that is not the session's own (a subagent's) registers nothing and
+ * One scan: the store as read now and, for the session's own scans, the status-line count; the
+ * registry file is asked for on the way. The role is the server's: the two paths compared. A call that is not the session's own (a subagent's) registers nothing and
  * shows nothing. It fails nothing: a store that is missing or unreadable reads as no entries.
  * No hook waits for one.
  */
@@ -135,7 +123,8 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
       show(undefined)
       return null
     }
-    const who = isOwn ? await keep($, fs, where, where.at === where.storeDir ? FRONT_DESK : { role: 'work', ...(await locate(fs, where.at)) }) : null
+    const who: Who | null = !isOwn ? null : where.at === where.storeDir ? FRONT_DESK : { role: 'work', ...(await locate(fs, where.at)) }
+    if (who !== null) keep($, fs, where, who)
     const scanned = await scan(fs, where.storeDir)
     if (who !== null) {
       const count = who.role === 'front-desk' ? scanned.entries.filter(entry => entry.status === 'open').length : workView(scanned, who).answered.length
@@ -148,24 +137,32 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
 }
 
 /**
- * Removes the ending session's registry file: the one this load wrote, or else the one its id names.
- * A write queued before the end can have run under the next id already (a clear changes the id
- * while a scan is under way); that file is the next session's and stays, and writing it removed
- * the ending session's.
+ * Removes the registry file the ending id names, never the file this load last wrote: a write
+ * queued before the end can have run under the next id already (a clear changes the id while a
+ * scan is under way), and that file is the next session's. The ending id's file is looked for
+ * where this load last wrote one, or else, as after a reload, in the store the preference names.
  */
 function unregister($: EngineInterface, id: string) {
   return inLine(async () => {
-    const written = registered
-    if (written !== undefined && written.slice(dirname(written).length + 1) !== registryName(id)) return
-    registered = undefined
     try {
-      if (written !== undefined) return await $.fs.remove(written)
-      const where = await place($, access($))
-      if (where !== null) await $.fs.remove(join(where.sessions, registryName(id)))
+      const dir = registered !== undefined ? dirname(registered) : (await place($, access($)))?.sessions
+      if (dir === undefined) return
+      const path = join(dir, registryName(id))
+      if (registered === path) registered = undefined
+      await $.fs.remove(path)
     } catch {
       // already gone
     }
   })
+}
+
+/** The session's directory as the server would spell it, or nothing where it cannot be had. */
+async function sessionDir($: EngineInterface): Promise<string | undefined> {
+  try {
+    return await realDir(access($), await $.session.cwd())
+  } catch {
+    return undefined
+  }
 }
 
 function parse(text: string | null | undefined): Record<string, unknown> | null {
@@ -254,7 +251,7 @@ export const register: Register = on => {
 
   for (const tool of TOOLS) {
     on('tool.call', { tool: new RegExp(`^${toolName(tool)}$`) }, async ($, e, next) => {
-      const cwd = await realDir(access($), await $.session.cwd()).catch(() => undefined)
+      const cwd = await sessionDir($)
       const ran = await next(cwd === undefined ? e : ({ ...e, cwd } as typeof e))
       void follow($, tool, ran.text, e.agentId === undefined)
       return ran

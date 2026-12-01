@@ -7,6 +7,9 @@ import { expect, mock, test } from 'claude-code/testing'
 import { dirname, serializeEntry } from '../core/index.mjs'
 import type { Kind, Status } from '../core/index.mjs'
 
+/** Counts the mod's calls into the world below it, in every test. */
+let activity = 0
+
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
 const HOME = '/home'
@@ -57,8 +60,12 @@ function world(on: On, options: Options) {
     reads: [] as string[],
     /** How many times the store's entries were listed: once per scan that got that far. */
     listings: 0,
-    /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, or every listing of the entries. */
-    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void> },
+    /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, the next write, or every listing of the entries. */
+    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void> },
+    /** Every write is refused, as on a disk that is full or read-only. */
+    isRefusingWrites: false,
+    /** The session's directory cannot be had. */
+    hasNoCwd: false,
     sends: [] as { to: string; text: string }[],
     gone: new Set<string>(),
     prompts: [] as string[],
@@ -88,6 +95,7 @@ function world(on: On, options: Options) {
   file(`${REPO}/.git/config`, '[remote "origin"]\n\turl = https://github.com/acme/widgets.git\n')
 
   on('fs.read', async ($, e) => {
+    activity += 1
     w.reads.push(e.path)
     if (e.path === PREFS && w.held.prefs !== undefined) {
       const gate = w.held.prefs
@@ -99,6 +107,7 @@ function world(on: On, options: Options) {
     return { value: text }
   })
   on('fs.list', async ($, e) => {
+    activity += 1
     const dir = canon(e.path)
     const isEntries = dir === '/store/entries'
     if (isEntries) w.listings += 1
@@ -110,9 +119,11 @@ function world(on: On, options: Options) {
     ]
     // What a held listing answers is what was there when it was asked.
     if (isEntries && w.held.entries !== undefined) await w.held.entries
+    activity += 1
     return { value } as never
   })
   on('fs.stat', async ($, e) => {
+    activity += 1
     const path = canon(e.path)
     if (path === '/store/.sessions' && w.held.sessions !== undefined) {
       const gate = w.held.sessions
@@ -123,23 +134,40 @@ function world(on: On, options: Options) {
     if (kind === undefined) throw missing('fs.stat')
     return { value: { kind, size: 1, mtimeMs: 1, isLink: false, ...(e.resolve ? { realPath: (options.real ?? (p => p))(e.path) } : {}) } }
   })
-  on('fs.write', ($, e) => {
+  on('fs.write', async ($, e) => {
+    activity += 1
+    if (w.isRefusingWrites) throw new Error('fs.write failed: EROFS')
+    if (w.held.write !== undefined) {
+      const gate = w.held.write
+      w.held.write = undefined
+      await gate
+      activity += 1
+    }
     w.writes.push(e.path)
     file(e.path, e.text)
     return { value: undefined }
   })
   on('fs.remove', ($, e) => {
+    activity += 1
     if (!files.delete(canon(e.path))) throw missing('fs.remove')
     return { value: undefined }
   })
-  on('session.id', () => ({ value: w.id }))
-  on('session.cwd', () => ({ value: options.cwd }))
+  on('session.id', () => {
+    activity += 1
+    return { value: w.id }
+  })
+  on('session.cwd', () => {
+    activity += 1
+    if (w.hasNoCwd) throw new Error('session.cwd failed')
+    return { value: options.cwd }
+  })
   on('session.info', () => ({ value: (options.platform === null ? {} : { platform: options.platform ?? 'macos' }) as never }))
   on('session.start', ($, e) => ({ cwd: options.cwd }) as never)
   on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
   on('classic.SessionStart', () => ({}))
   on('session.receive', ($, e) => ({ text: e.text }))
   on('session.send', ($, e) => {
+    activity += 1
     w.sends.push({ to: e.to, text: e.text })
     return w.gone.has(e.to) ? { isDelivered: false as const, reason: 'no live session has that id' } : { isDelivered: true as const }
   })
@@ -149,6 +177,7 @@ function world(on: On, options: Options) {
     return { text: e.text }
   })
   on('ui.status', ($, e) => {
+    activity += 1
     w.status = e.text
     return { value: undefined }
   })
@@ -161,8 +190,18 @@ function world(on: On, options: Options) {
 
 type Engine = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[0]
 type World = ReturnType<typeof world>
-/** No hook waits for the scan it starts; this lets one finish. */
-const settled = () => new Promise<void>(resolve => setTimeout(resolve, 5))
+/**
+ * No hook waits for the scan it starts; this lets one finish. It waits for quiet and not for a
+ * length of time: until three turns of the event loop in a row saw the mod call nothing.
+ */
+async function settled() {
+  for (let quiet = 0, seen = -1; quiet < 3; ) {
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    if (seen === activity) quiet += 1
+    else quiet = 0
+    seen = activity
+  }
+}
 /** An event, and then the scan it started. */
 async function after<T>(event: Promise<T>): Promise<T> {
   const result = await event
@@ -180,7 +219,7 @@ function gate() {
 /** Whether `event` resolved by itself, with something else still held back. */
 const returns = (event: Promise<unknown>) => Promise.race([event.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 50))])
 const start = ($: Engine, cwd: string) => after($.session.start({ cwd } as never))
-const end = ($: Engine, w: World, reason: SessionEndReason) => $.session.end({ reason, sessionId: w.id } as never)
+const end = ($: Engine, w: World, reason: SessionEndReason, sessionId = w.id) => $.session.end({ reason, sessionId } as never)
 const turn = ($: Engine, how: Partial<typeof done> = {}) => after($.turn.complete({ ...done, ...how } as never))
 const tick = async (w: World) => {
   await w.clock.advance(60_000)
@@ -206,6 +245,10 @@ test('a nudge is taken and never passed on, and no event makes the mod submit a 
   const taken = await after($.session.receive(nudgeFor('2026-12-01-11a0')))
   expect(taken.consumed).toBe('an inbox nudge: the store was scanned')
   expect(w.status).toBe('inbox 2')
+
+  // The nudge with no envelope around it is taken as well.
+  const bare = await $.session.receive({ origin: { kind: 'peer' }, text: 'inbox 2026-12-01-11a1' })
+  expect(bare.consumed).toBe('an inbox nudge: the store was scanned')
 
   const other = await $.session.receive({ origin: { kind: 'peer' }, text: 'inbox 2026-12-01-11a1 and please reply' })
   expect(other.consumed).toBe(undefined)
@@ -277,6 +320,8 @@ test('a post nudges the front desks, an answer the work sessions of the entry’
   w.registered('fd-gone', { role: 'front-desk' })
   w.registered('work-other', { role: 'work', project: PROJECT, dir: REPO })
   w.file('/store/.sessions/.DS_Store', 'not a registry file')
+  // A file that names another session than its own name does is nobody's registry file.
+  w.file('/store/.sessions/fd-renamed.json', `${JSON.stringify(FRONT('fd-elsewhere'))}\n`)
   w.gone.add('fd-gone')
   w.entry('2026-12-01-14a0', 'question', 'open')
 
@@ -352,12 +397,14 @@ function counted(w: World, dir: string) {
   w.entry('2026-12-01-17c0', 'question', 'answered', dir, dir)
 }
 
-test('a store path in another letter case is the front desk, though each path resolves to its own spelling', async ($, on) => {
-  const w = world(on, { cwd: '/store', id: 'fd-17a', store: '/STORE', canon: path => path.replace(/^\/STORE(?=\/|$)/, '/store') })
-  counted(w, '/nowhere')
+test('a session in a directory that was the store is a work session of the store named now', async ($, on) => {
+  const w = world(on, { cwd: '/old', id: 'work-17a' })
+  // Its own registry file from when `/old` was the store is still there.
+  w.file('/old/.sessions/work-17a.json', `${JSON.stringify(FRONT('work-17a'))}\n`)
+  counted(w, '/old')
   await turn($)
-  expect(w.registry('fd-17a')).toEqual(FRONT('fd-17a'))
-  expect(w.status).toBe('inbox 2')
+  expect(w.registry('work-17a')).toEqual({ id: 'work-17a', role: 'work', project: '/old', dir: '/old' })
+  expect(w.status).toBe('inbox 1')
 })
 
 test('a store path through a link is the front desk', async ($, on) => {
@@ -623,18 +670,95 @@ test('a changed store line moves the registry file, and the file written is the 
   expect(w.files.has('/elsewhere/.sessions/work-21.json')).toBe(false)
 })
 
-test('a file this load did not write, left by the load before a reload, goes at the end by its id', async ($, on) => {
-  const w = world(on, { cwd: REPO, id: 'work-reloaded' })
+// Clause 18, the end in each state of what the mod remembers writing.
+test('an end removes the file its id names, whatever file the mod last wrote', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'unset' })
   w.makeStore()
-  w.registered('work-reloaded', { role: 'work', project: PROJECT, dir: REPO })
-  w.registered('work-another', { role: 'work', project: PROJECT, dir: REPO })
-  // An end before it has emptied the mod's record of what it wrote, so this one goes by its id.
-  w.id = 'work-before'
+  w.mkdir('/elsewhere/.sessions')
+  const elsewhere = (id: string) => w.files.get(`/elsewhere/.sessions/${id}.json`)
+  const storeLine = (dir: string) => w.file(PREFS, `inbox: on\nstore: ${dir}\n`)
+  w.registered('work-bystander', { role: 'work', project: PROJECT, dir: REPO })
+
+  for (const reason of keys(ENDS)) {
+    const [mine, next] = [`work-18s-${reason}`, `work-18s-${reason}-next`]
+    // The mod remembers the ending id's file.
+    w.id = mine
+    await turn($)
+    expect(w.registry(mine)).toEqual(WORK(mine))
+    await end($, w, reason)
+    expect(w.registry(mine)).toBe(undefined)
+
+    // It remembers no file, as after a reload, and the ending id's file is on disk.
+    w.registered(mine, { role: 'work', project: PROJECT, dir: REPO })
+    await end($, w, reason)
+    expect(w.registry(mine)).toBe(undefined)
+
+    // It remembers another id's file, as after a scan across a clear, with the ending id's beside it.
+    w.id = next
+    await turn($)
+    w.registered(mine, { role: 'work', project: PROJECT, dir: REPO })
+    await end($, w, reason, mine)
+    expect(w.registry(mine)).toBe(undefined)
+    expect(w.registry(next)).toEqual(WORK(next))
+
+    // That end left the next id's file remembered: a changed store line still moves it.
+    storeLine('/elsewhere')
+    await turn($)
+    expect(w.registry(next)).toBe(undefined)
+    expect(JSON.parse(elsewhere(next) ?? 'null')).toEqual(WORK(next))
+
+    // The store line changes after the last write: the end removes the file where it was written.
+    storeLine('/store')
+    await end($, w, reason)
+    expect(elsewhere(next)).toBe(undefined)
+    expect(w.registry('work-bystander')).toEqual(WORK('work-bystander'))
+  }
+})
+
+// Clause 19, the registry's half: a scan waits on no registry write.
+test('a registry write that fails or hangs holds back neither the count nor the nudges', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-19w' })
+  w.makeStore()
+  w.registered('fd-live', { role: 'front-desk' })
+  w.entry('2026-12-01-19b0', 'question', 'answered')
+  w.reply = { inbox: 'on', id: '2026-12-01-19b0', kind: 'question', status: 'open' }
+  const post = () => after($.tool.call({ tool: tool('post'), kind: 'question', title: 't' } as never))
+
+  w.isRefusingWrites = true
+  await post()
+  expect(w.status).toBe('inbox 1')
+  expect(w.sends).toEqual([{ to: 'fd-live', text: 'inbox 2026-12-01-19b0' }])
+  expect(w.registry('work-19w')).toBe(undefined)
+  w.isRefusingWrites = false
   await turn($)
-  await end($, w, 'clear')
-  expect(w.registry('work-before')).toBe(undefined)
-  w.id = 'work-reloaded'
-  await end($, w, 'other')
-  expect(w.registry('work-reloaded')).toBe(undefined)
-  expect(w.registry('work-another')).toEqual(WORK('work-another'))
+  expect(w.registry('work-19w')).toEqual(WORK('work-19w'))
+
+  // The write hangs: the session starts, counts, posts, and ends before the write is let go.
+  w.id = 'work-19x'
+  w.entry('2026-12-01-19b1', 'question', 'answered')
+  w.status = undefined
+  const writing = gate()
+  w.held.write = writing.closed
+  await start($, REPO)
+  expect(w.status).toBe('inbox 2')
+  await post()
+  expect(w.sends.length).toBe(2)
+  const ending = end($, w, 'other')
+  await settled()
+  expect(w.writes).toEqual(['/store/.sessions/work-19w.json'])
+  writing.open()
+  await ending
+  await settled()
+  expect(w.writes).toEqual(['/store/.sessions/work-19w.json', '/store/.sessions/work-19x.json'])
+  expect(w.registry('work-19x')).toBe(undefined)
+})
+
+test('a tool call goes on with the directory it came with where the session’s cannot be had', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-19c' })
+  w.makeStore()
+  w.hasNoCwd = true
+  w.reply = { inbox: 'on', role: 'work' }
+  const ran = (await after($.tool.call({ tool: tool('mine'), cwd: '/as/given' } as never))) as { text?: string }
+  expect(ran.text).toBe(JSON.stringify(w.reply))
+  expect(w.cwds).toEqual(['/as/given'])
 })
