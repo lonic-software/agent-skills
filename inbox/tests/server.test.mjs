@@ -1,0 +1,67 @@
+// The server as a client meets it: a process speaking JSON-RPC over stdio.
+
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const MAIN = join(here, '..', 'server', 'main.mjs')
+
+function start(home) {
+  const child = spawn(process.execPath, [MAIN], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const waiting = new Map()
+  createInterface({ input: child.stdout }).on('line', line => {
+    const m = JSON.parse(line)
+    waiting.get(m.id)?.(m)
+    waiting.delete(m.id)
+  })
+  let next = 1
+  const request = (method, params) =>
+    new Promise(resolve => {
+      const id = next++
+      waiting.set(id, resolve)
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
+  const call = async (name, args) => JSON.parse((await request('tools/call', { name, arguments: args })).result.content[0].text)
+  const stop = () => new Promise(resolve => child.on('exit', resolve).stdin.end())
+  return { request, call, stop }
+}
+
+test('the server lists four tools, each requiring cwd, and is off without the preference file', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-server-')))
+  const server = start(home)
+  try {
+    const init = await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } })
+    assert.deepEqual(init.result, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'inbox', version: '0.1.0' } })
+    const { tools } = (await server.request('tools/list', {})).result
+    assert.deepEqual(tools.map(t => t.name), ['post', 'answer', 'mine', 'wait'])
+    for (const tool of tools) assert.ok(tool.inputSchema.required.includes('cwd'), `${tool.name} does not require cwd`)
+    assert.deepEqual((await server.request('ping', {})).result, {})
+    assert.equal((await server.request('resources/list', {})).error.code, -32601)
+
+    const work = join(home, 'work')
+    mkdirSync(work)
+    assert.equal((await server.call('post', { cwd: work, kind: 'question', title: 't', body: 'b' })).inbox, 'off')
+    assert.equal(existsSync(join(home, '.claude')), false)
+
+    // The preference file is read at each call, so turning the inbox on needs no restart.
+    mkdirSync(join(home, '.claude', 'lonic'), { recursive: true })
+    writeFileSync(join(home, '.claude', 'lonic', 'inbox.md'), 'inbox: on\n')
+    const posted = await server.call('post', { cwd: work, kind: 'question', title: 'Which region?', body: 'eu-west or us-east?' })
+    assert.match(posted.id, /^\d{4}-\d{2}-\d{2}-[0-9a-f]{4}$/)
+    const store = join(home, '.claude', 'lonic', 'inbox')
+    assert.match(readFileSync(join(store, 'entries', `${posted.id}.md`), 'utf8'), /^status: open$/m)
+    const answered = await server.call('answer', { cwd: store, id: posted.id, text: 'eu-west' })
+    assert.deepEqual(answered, { inbox: 'on', id: posted.id, status: 'answered', text: 'eu-west' })
+    const mine = await server.call('mine', { cwd: work, ack: posted.id })
+    assert.equal(mine.acknowledged, posted.id)
+    assert.equal(existsSync(join(store, 'done', `${posted.id}.md`)), true)
+  } finally {
+    await server.stop()
+  }
+})

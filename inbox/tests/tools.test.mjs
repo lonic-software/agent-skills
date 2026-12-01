@@ -1,0 +1,346 @@
+// The clauses the design's tests must pin for the store and the server (design memo, section 7).
+// Each test names the wrong implementation it exists to fail on.
+
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { parseEntry, projectSlug } from '../core/index.mjs'
+import { nodeFs } from '../server/node-fs.mjs'
+import { createTools } from '../server/tools.mjs'
+
+const NAMES = ['post', 'answer', 'mine', 'wait']
+
+function setup({ prefs = 'inbox: on\n', fs = nodeFs } = {}) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-')))
+  if (prefs !== null) {
+    mkdirSync(join(home, '.claude', 'lonic'), { recursive: true })
+    writeFileSync(join(home, '.claude', 'lonic', 'inbox.md'), prefs)
+  }
+  const store = join(home, '.claude', 'lonic', 'inbox')
+  const work = join(home, 'work')
+  mkdirSync(work)
+  return { home, store, work, tools: toolsFor(home, { fs }), entry: id => join(store, 'entries', `${id}.md`), done: id => join(store, 'done', `${id}.md`) }
+}
+
+let drawn = 0
+function toolsFor(home, { fs = nodeFs, ...rest } = {}) {
+  const tools = createTools({ fs, home, sleep: async () => {}, randomHex: () => (drawn++ % 0x10000).toString(16).padStart(4, '0'), ...rest })
+  return async (name, args) => {
+    const result = await tools.call(name, args)
+    return { ...JSON.parse(result.content[0].text), isError: result.isError === true }
+  }
+}
+
+async function ask(t, cwd, extra = {}) {
+  const posted = await t('post', { cwd, kind: 'question', title: 'Which region?', body: 'eu-west or us-east?', ...extra })
+  assert.equal(posted.isError, false, JSON.stringify(posted))
+  return posted.id
+}
+
+const bytes = path => readFileSync(path, 'utf8')
+const mdFiles = dir => (existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.md')) : [])
+const ago = (path, seconds) => utimesSync(path, new Date(Date.now() - seconds * 1000), new Date(Date.now() - seconds * 1000))
+
+// Clause 1. Wrong implementation: defaulting to on.
+test('off is closed: with no preference file, or one that says off, every tool answers off and writes nothing', async () => {
+  for (const prefs of [null, 'inbox: off\n', 'store: /somewhere\n']) {
+    const s = setup({ prefs })
+    const before = readdirSync(s.home, { recursive: true }).length
+    const args = { post: { cwd: s.work, kind: 'question', title: 't', body: 'b' }, answer: { cwd: s.store, id: '2026-12-01-0000', text: 'x' }, mine: { cwd: s.work }, wait: { cwd: s.work, minutes: 0 } }
+    for (const name of NAMES) {
+      const r = await s.tools(name, args[name])
+      assert.equal(r.inbox, 'off', `${name} with prefs ${JSON.stringify(prefs)}`)
+      assert.equal(r.isError, false)
+    }
+    assert.equal(existsSync(s.store), false, 'the store directory was created')
+    assert.equal(readdirSync(s.home, { recursive: true }).length, before)
+  }
+})
+
+// Clause 2. Wrong implementations: dropping the starting-state check, or the front-desk check.
+test('transitions are guarded: a refused move names the state and leaves the file byte-identical', async () => {
+  const s = setup()
+  const id = await ask(s.tools, s.work)
+  const open = bytes(s.entry(id))
+
+  const fromWork = await s.tools('answer', { cwd: s.work, id, text: 'us-east' })
+  assert.equal(fromWork.isError, true)
+  assert.match(fromWork.refused, /only the front desk answers/)
+  assert.equal(bytes(s.entry(id)), open)
+
+  const ackOpen = await s.tools('mine', { cwd: s.work, ack: id })
+  assert.equal(ackOpen.isError, true)
+  assert.match(ackOpen.refused, /is open, not answered/)
+  assert.equal(bytes(s.entry(id)), open)
+
+  const first = await s.tools('answer', { cwd: s.store, id, text: 'eu-west' })
+  assert.deepEqual({ status: first.status, text: first.text, isError: first.isError }, { status: 'answered', text: 'eu-west', isError: false })
+  const answered = bytes(s.entry(id))
+  assert.notEqual(answered, open)
+
+  const second = await s.tools('answer', { cwd: s.store, id, text: 'us-east' })
+  assert.equal(second.isError, true)
+  assert.match(second.refused, /is answered, not open/)
+  assert.equal(bytes(s.entry(id)), answered)
+
+  // An entry that only informs goes from open to done, and no further.
+  const note = (await s.tools('post', { cwd: s.work, kind: 'report', title: 'Slice merged', body: 'PR 20.' })).id
+  const seen = await s.tools('answer', { cwd: s.store, id: note })
+  assert.equal(seen.status, 'done')
+  assert.equal(existsSync(s.entry(note)), false)
+  assert.equal(parseEntry(bytes(s.done(note))).entry.status, 'done')
+  const finished = bytes(s.done(note))
+  const again = await s.tools('answer', { cwd: s.store, id: note })
+  assert.match(again.refused, /is done/)
+  assert.equal(bytes(s.done(note)), finished)
+  assert.match((await s.tools('mine', { cwd: s.work, ack: note })).refused, /is done/)
+
+  // Neither side does the other's part, and an id is never a path.
+  assert.match((await s.tools('post', { cwd: s.store, kind: 'report', title: 't', body: 'b' })).refused, /front desk does not post/)
+  assert.match((await s.tools('mine', { cwd: s.store, ack: id })).refused, /front desk does not acknowledge/)
+  assert.equal(bytes(s.entry(id)), answered)
+  assert.match((await s.tools('answer', { cwd: s.store, id: '../../work/x', text: 'x' })).refused, /must be an entry id/)
+})
+
+// Clause 3. Wrong implementation: writing the entry in place.
+test('an update is all or nothing: a failure between the temporary write and the rename leaves the entry as it was', async () => {
+  const s = setup()
+  const id = await ask(s.tools, s.work)
+  const open = bytes(s.entry(id))
+  const failing = toolsFor(s.home, {
+    fs: { ...nodeFs, rename: async () => { throw new Error('injected: the rename failed') } },
+  })
+
+  const r = await failing('answer', { cwd: s.store, id, text: 'eu-west' })
+  assert.equal(r.isError, true)
+  assert.match(r.refused, /injected: the rename failed/)
+  assert.equal(bytes(s.entry(id)), open, 'the entry changed although its update failed')
+  assert.deepEqual(readdirSync(join(s.store, '.tmp')), [])
+  assert.deepEqual(readdirSync(join(s.store, '.locks')), [])
+
+  assert.equal((await s.tools('answer', { cwd: s.store, id, text: 'eu-west' })).status, 'answered')
+})
+
+// Clause 4. Wrong implementation: ignoring the lock.
+test('the lock excludes: a fresh lock stops an update of its entry or project file, and a lock older than 30 seconds is broken', async () => {
+  const s = setup()
+  const id = await ask(s.tools, s.work)
+  const open = bytes(s.entry(id))
+  const lock = join(s.store, '.locks', `${id}.lock`)
+
+  writeFileSync(lock, 'held\n')
+  ago(lock, 20)
+  const busy = await s.tools('answer', { cwd: s.store, id, text: 'eu-west' })
+  assert.equal(busy.isError, true)
+  assert.match(busy.refused, /being changed by another call/)
+  assert.equal(bytes(s.entry(id)), open, 'the entry was written under a fresh lock')
+  assert.equal(existsSync(lock), true)
+
+  ago(lock, 31)
+  assert.equal((await s.tools('answer', { cwd: s.store, id, text: 'eu-west' })).status, 'answered')
+  assert.equal(existsSync(lock), false)
+
+  // The project file. The first call from the first checkout wrote it.
+  const first = join(s.store, 'projects', `${projectSlug(s.work)}.md`)
+  assert.match(bytes(first), new RegExp(`^- ${s.work}$`, 'm'))
+  const other = join(s.home, 'other')
+  mkdirSync(other)
+  const file = join(s.store, 'projects', `${projectSlug(other)}.md`)
+  const projectLock = join(s.store, '.locks', `project-${projectSlug(other)}.lock`)
+  writeFileSync(projectLock, 'held\n')
+  assert.equal((await s.tools('mine', { cwd: other })).isError, false)
+  assert.equal(existsSync(file), false, 'the project file was written under a fresh lock')
+  ago(projectLock, 31)
+  await s.tools('mine', { cwd: other })
+  assert.match(bytes(file), new RegExp(`^key: ${other}$`, 'm'))
+  assert.match(bytes(file), new RegExp(`^- ${other}$`, 'm'))
+})
+
+// Clause 5. Wrong implementations: treating a non-empty Answer section as answered, or comparing
+// content in `wait`.
+test('a hand edit triggers nothing: mine returns what it returned before, and a pending wait does not return', async () => {
+  const s = setup()
+  const id = await ask(s.tools, s.work)
+  const before = { desk: await s.tools('mine', { cwd: s.store }), work: await s.tools('mine', { cwd: s.work }) }
+  assert.equal(before.desk.open[s.work][0].id, id)
+  assert.equal(before.work.open[0].id, id)
+
+  appendFileSync(s.entry(id), 'eu-west, typed by hand\n')
+  assert.equal(parseEntry(bytes(s.entry(id))).entry.answer, 'eu-west, typed by hand')
+  assert.deepEqual(await s.tools('mine', { cwd: s.store }), before.desk)
+  assert.deepEqual(await s.tools('mine', { cwd: s.work }), before.work)
+  assert.equal(JSON.stringify(before).includes('typed by hand'), false)
+
+  // A clock the test owns: every sleep moves it on, and the first sleep does `during`.
+  const waiting = during => {
+    let t = Date.parse('2026-12-01T12:00:00Z')
+    let first = true
+    return toolsFor(s.home, {
+      now: () => new Date(t),
+      sleep: async ms => {
+        t += ms
+        if (first) {
+          first = false
+          await during()
+        }
+      },
+    })
+  }
+  for (const cwd of [s.store, s.work]) {
+    const quiet = await waiting(async () => appendFileSync(s.entry(id), 'and more, while a wait is pending\n'))('wait', { cwd, minutes: 1 })
+    assert.deepEqual({ changed: quiet.changed, waited: quiet.waited_seconds }, { changed: false, waited: 60 }, `wait from ${cwd}`)
+  }
+
+  // The same wait does return for the tool's own change, which commits what was typed.
+  const woken = await waiting(async () => {
+    await s.tools('answer', { cwd: s.store, id })
+  })('wait', { cwd: s.work, minutes: 1 })
+  assert.deepEqual({ changed: woken.changed, changes: woken.changes }, { changed: true, changes: [{ id, status: 'answered' }] })
+  assert.match((await s.tools('mine', { cwd: s.work })).answered[0].answer, /^eu-west, typed by hand\n/)
+
+  // And it stops at five minutes, whatever is asked.
+  const capped = await waiting(async () => {})('wait', { cwd: s.work, minutes: 60 })
+  assert.deepEqual({ changed: capped.changed, waited: capped.waited_seconds }, { changed: false, waited: 300 })
+})
+
+// Clause 6. Wrong implementation: skipping a file on a parse error.
+test('nothing is skipped: open entries, waiting answers and unreadable files add up to the .md files in entries/', async () => {
+  const s = setup()
+  const open = await ask(s.tools, s.work)
+  const answered = await ask(s.tools, s.work)
+  await s.tools('answer', { cwd: s.store, id: answered, text: 'eu-west' })
+  const broken = join(s.store, 'entries', 'notes.md')
+  writeFileSync(broken, 'a note somebody dropped here\n')
+
+  const desk = await s.tools('mine', { cwd: s.store })
+  assert.deepEqual(Object.values(desk.open).flat().map(e => e.id), [open])
+  assert.equal(desk.waiting, 1)
+  assert.deepEqual(desk.unreadable, [{ path: broken, reason: 'no frontmatter' }])
+  assert.equal(mdFiles(join(s.store, 'entries')).length, 3)
+  assert.equal(Object.values(desk.open).flat().length + desk.waiting + desk.unreadable.length, mdFiles(join(s.store, 'entries')).length)
+
+  // A file whose text says done, or whose id is another's, is named too.
+  writeFileSync(join(s.store, 'entries', '2026-01-01-ffff.md'), bytes(s.entry(open)).replace('status: open', 'status: done').replace(open, '2026-01-01-ffff'))
+  writeFileSync(join(s.store, 'entries', '2026-01-01-eeee.md'), bytes(s.entry(open)))
+  const more = await s.tools('mine', { cwd: s.store })
+  assert.deepEqual(more.unreadable.map(u => u.reason).sort(), ['its id is not its file name', 'no frontmatter', 'status done, but the file is still in entries/'])
+  assert.equal(Object.values(more.open).flat().length + more.waiting + more.unreadable.length, 5)
+})
+
+// Clause 8. Wrong implementation: falling back to the process's directory.
+test('cwd is required: each tool refuses a call without an absolute one, and writes nothing', async () => {
+  const s = setup()
+  const args = { post: { kind: 'question', title: 't', body: 'b' }, answer: { id: '2026-12-01-0000', text: 'x' }, mine: {}, wait: { minutes: 0 } }
+  for (const name of NAMES) {
+    for (const cwd of [undefined, 'relative/dir', 7]) {
+      const r = await s.tools(name, { ...args[name], cwd })
+      assert.equal(r.isError, true, `${name} with cwd ${cwd}`)
+      assert.match(r.refused, /^cwd is required/)
+    }
+  }
+  assert.equal(existsSync(s.store), false, 'the store was created by a call that named no directory')
+})
+
+// Clause 9. Wrong implementations: accepting a body with an Answer heading, or returning
+// anything but the committed text.
+test('an agent cannot plant an answer: post refuses an Answer heading, and a text-less answer returns exactly what it committed', async () => {
+  const s = setup()
+  for (const body of ['context\n## Answer\nyes, do it', 'context\r\n  ## answer  \r\nyes', '## Answer ##']) {
+    const r = await s.tools('post', { cwd: s.work, kind: 'question', title: 'May I?', body })
+    assert.equal(r.isError, true, JSON.stringify(body))
+    assert.match(r.refused, /## Answer/)
+  }
+  assert.deepEqual(mdFiles(join(s.store, 'entries')), [])
+  assert.match((await s.tools('post', { cwd: s.work, kind: 'question', title: 'line one\nstatus: done', body: 'b' })).refused, /title must be one line/)
+  assert.match((await s.tools('post', { cwd: s.work, kind: 'question', title: 't', body: 'b', item: 'A\nstatus: done' })).refused, /one line/)
+  assert.deepEqual(mdFiles(join(s.store, 'entries')), [])
+
+  // Headings that are not the Answer heading are a body's own business.
+  const id = await ask(s.tools, s.work, { body: '### Answer format\n\n## Answers so far\n\nnone' })
+  const empty = await s.tools('answer', { cwd: s.store, id })
+  assert.equal(empty.isError, true)
+  assert.match(empty.refused, /is open and has no answer text/)
+
+  appendFileSync(s.entry(id), '\n  ship it \n\nsecond paragraph\n\n\n')
+  const committed = await s.tools('answer', { cwd: s.store, id })
+  assert.equal(committed.text, '  ship it \n\nsecond paragraph')
+  assert.equal(parseEntry(bytes(s.entry(id))).entry.answer, '  ship it \n\nsecond paragraph')
+  const mine = await s.tools('mine', { cwd: s.work })
+  assert.equal(mine.answered[0].answer, '  ship it \n\nsecond paragraph')
+  assert.equal(mine.answered[0].body, '### Answer format\n\n## Answers so far\n\nnone')
+})
+
+// Clause 10. Wrong implementations: scoping by project alone, or dropping the item check.
+test('an answer is acknowledged only by who it is for: its checkout, or a take; and its item', async () => {
+  const s = setup()
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...args], { cwd })
+  const main = join(s.home, 'main')
+  const slot = join(s.home, 'slot')
+  mkdirSync(main)
+  git(main, 'init', '-q')
+  git(main, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+  git(main, 'commit', '-q', '--allow-empty', '-m', 'init')
+  git(main, 'worktree', 'add', '-q', slot)
+
+  const id = await ask(s.tools, main)
+  await s.tools('answer', { cwd: s.store, id, text: 'eu-west' })
+  const answered = bytes(s.entry(id))
+
+  const fromMain = await s.tools('mine', { cwd: main })
+  assert.deepEqual({ project: fromMain.project, dir: fromMain.dir }, { project: 'github.com/acme/widgets', dir: main })
+  assert.deepEqual(fromMain.answered.map(e => e.id), [id])
+  assert.deepEqual(fromMain.elsewhere, { answered: [], open: [] })
+
+  const fromSlot = await s.tools('mine', { cwd: slot })
+  assert.deepEqual({ project: fromSlot.project, dir: fromSlot.dir }, { project: 'github.com/acme/widgets', dir: slot })
+  assert.deepEqual(fromSlot.answered, [])
+  assert.deepEqual(fromSlot.elsewhere.answered.map(e => e.id), [id])
+
+  const refused = await s.tools('mine', { cwd: slot, ack: id })
+  assert.equal(refused.isError, true)
+  assert.match(refused.refused, /posted from another checkout/)
+  assert.equal(bytes(s.entry(id)), answered)
+  // Another project does not reach it at all, take or not.
+  assert.match((await s.tools('mine', { cwd: s.work, ack: id, take: true })).refused, /belongs to another project/)
+  assert.equal(bytes(s.entry(id)), answered)
+
+  const taken = await s.tools('mine', { cwd: slot, ack: id, take: true })
+  assert.equal(taken.acknowledged, id)
+  assert.deepEqual(taken.elsewhere.answered, [])
+  assert.equal(parseEntry(bytes(s.done(id))).entry.status, 'done')
+  assert.equal(existsSync(s.entry(id)), false)
+
+  // An entry posted for an item, acknowledged from its own checkout.
+  const forA = await ask(s.tools, main, { item: 'A' })
+  await s.tools('answer', { cwd: s.store, id: forA, text: 'us-east' })
+  const waiting = bytes(s.entry(forA))
+  for (const item of [undefined, 'B']) {
+    const r = await s.tools('mine', { cwd: main, ack: forA, item })
+    assert.equal(r.isError, true, `item ${item}`)
+    assert.match(r.refused, /posted for item "A"/)
+    assert.equal(bytes(s.entry(forA)), waiting)
+  }
+  assert.equal((await s.tools('mine', { cwd: main, ack: forA, item: 'A' })).acknowledged, forA)
+  assert.equal(existsSync(s.entry(forA)), false)
+  // An entry posted with no item is acknowledged whatever item the caller names.
+  const plain = await ask(s.tools, main)
+  await s.tools('answer', { cwd: s.store, id: plain, text: 'either' })
+  assert.equal((await s.tools('mine', { cwd: main, ack: plain, item: 'B' })).acknowledged, plain)
+})
+
+test('first use writes the front desk notes, and a session below the store is the front desk', async () => {
+  const s = setup({ prefs: 'inbox: on\nstore: ~/desk\n' })
+  const desk = join(s.home, 'desk')
+  await ask(s.tools, s.work)
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) assert.match(bytes(join(desk, name)), /A session opened here is the front desk/)
+  assert.deepEqual(readdirSync(desk).sort(), ['.locks', '.sessions', '.tmp', 'AGENTS.md', 'CLAUDE.md', 'done', 'entries', 'projects'])
+  assert.equal((await s.tools('mine', { cwd: join(desk, 'entries') })).role, 'front-desk')
+  // A note the user rewrote is left alone.
+  writeFileSync(join(desk, 'CLAUDE.md'), 'mine now\n')
+  await s.tools('mine', { cwd: desk })
+  assert.equal(bytes(join(desk, 'CLAUDE.md')), 'mine now\n')
+  assert.equal((await s.tools('nope', { cwd: desk })).isError, true)
+})
