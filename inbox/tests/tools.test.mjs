@@ -425,3 +425,16 @@ test('a refused call writes no project file, and a project file that cannot be w
   assert.equal((await s.tools('mine', { cwd: other })).isError, false)
   assert.equal(existsSync(file), true)
 })
+
+// Wrong implementation: remembering a project as written without the store it was written in.
+test('a store: change while the server runs writes the project file in the new store too', async () => {
+  const s = setup()
+  const name = `${projectSlug(s.work)}.md`
+  assert.equal((await s.tools('mine', { cwd: s.work })).isError, false)
+  assert.equal(existsSync(join(s.store, 'projects', name)), true)
+
+  const second = join(s.home, 'second')
+  writeFileSync(join(s.home, '.claude', 'lonic', 'inbox.md'), `inbox: on\nstore: ${second}\n`)
+  assert.equal((await s.tools('mine', { cwd: s.work })).isError, false)
+  assert.equal(existsSync(join(second, 'projects', name)), true, 'the new store has no project file')
+})
