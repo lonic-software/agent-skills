@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { locate, normalize, normalizeRemote, parkedFor, parseEntry, parsePrefs, projectSlug, serializeEntry } from '../core/index.mjs'
+import { homeDir, locate, normalize, normalizeRemote, parkedFor, parseEntry, parsePrefs, projectSlug, serializeEntry } from '../core/index.mjs'
 import { nodeFs } from '../server/node-fs.mjs'
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'inbox-core-')))
@@ -179,6 +179,27 @@ test('the file layer answers null, false and [] where a file is not there', asyn
   assert.equal(await nodeFs.create(join(dir, 'a'), 'y'), false)
   assert.equal(await nodeFs.read(join(dir, 'a')), 'x')
   await nodeFs.remove(join(dir, 'none'))
+})
+
+// C34 (20). The mod and the server find the preference file's directory with this one function.
+test('the home directory is USERPROFILE on Windows, HOME elsewhere, and unknown platforms answer only where the two agree', () => {
+  const rows = [
+    [{ HOME: '/h' }, 'posix', '/h'],
+    [{ HOME: '/h' }, undefined, '/h'],
+    [{ HOME: '/h', USERPROFILE: 'C:\\u' }, 'windows', 'C:\\u'],
+    [{ HOME: '/h', USERPROFILE: 'C:\\u' }, 'posix', '/h'],
+    [{ HOME: '/h', USERPROFILE: 'C:\\u' }, undefined, null],
+    [{ HOME: '/same', USERPROFILE: '/same' }, undefined, '/same'],
+    [{ USERPROFILE: 'C:\\u' }, undefined, 'C:\\u'],
+    [{ USERPROFILE: 'C:\\u' }, 'posix', null],
+    [{ HOME: '/h' }, 'windows', null],
+    [{ HOME: '', USERPROFILE: 'C:\\u' }, 'posix', null],
+    [{ HOME: '/h', USERPROFILE: '' }, 'windows', null],
+    [{ HOME: '', USERPROFILE: 'C:\\u' }, undefined, 'C:\\u'],
+    [{ HOME: null, USERPROFILE: null }, undefined, null],
+    [{}, 'posix', null],
+  ]
+  for (const [env, platform, expected] of rows) assert.equal(homeDir(env, platform), expected, JSON.stringify([env, platform]))
 })
 
 // The declarations are written by hand beside each module; this keeps their names from drifting.

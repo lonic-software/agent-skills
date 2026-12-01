@@ -3,7 +3,7 @@
 
 import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.1.0' }
+export const SERVER = { name: 'inbox', version: '0.2.0' }
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
@@ -65,7 +65,7 @@ export const TOOLS = [
   },
   {
     name: 'wait',
-    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. For clients that are not woken by the inbox mod.`,
+    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. Nothing else starts a turn for an entry: a front desk left unwatched calls this in a loop.`,
     inputSchema: {
       type: 'object',
       properties: {

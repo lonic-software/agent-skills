@@ -155,7 +155,7 @@ The source is under `claude/mods/`. Each plugin has tests (`claude plugin test c
 
 ## Inbox
 
-The `inbox` plugin gives agent sessions and you one place to meet. A session posts what it needs from you (a question, an owed action) or wants you to know (a decision, a caveat, a report) through a tool; you read and answer everything in one **front desk** session instead of visiting each session. It is a stdio MCP server over a folder of plain Markdown files: other MCP clients can run the same server, and the store opens in any editor or in Obsidian.
+The `inbox` plugin gives agent sessions and you one place to meet. A session posts what it needs from you (a question, an owed action) or wants you to know (a decision, a caveat, a report) through a tool; you read and answer everything in one **front desk** session instead of visiting each session. It is a stdio MCP server over a folder of plain Markdown files: other MCP clients can run the same server, and the store opens in any editor or in Obsidian. In Claude Code the plugin also carries a mod that shows each session its count of waiting entries.
 
 ```sh
 claude plugin install inbox@lonic
@@ -172,7 +172,7 @@ github.com/acme/widgets:          # optional per-project override, keyed like th
   parked: queue
 ```
 
-The three keys are written in lower case with the colon directly after, and the home shorthand is `~/` on every platform; a line the inbox does not understand is ignored, so a misspelt `Inbox: on` leaves it off. A `#` at the start of a line or after a space begins a comment, so a path cannot contain a space followed by `#`. The inbox is on only when the last `inbox:` line says `on`; a `store:` or `parked:` line the inbox does not understand is ignored. Give the store a directory of its own: the inbox writes a `CLAUDE.md` there for the front desk, and nothing stops you from pointing `store:` at a folder above your repositories, where every session below would read that note.
+The three keys are written in lower case with the colon directly after, and the home shorthand is `~/` on every platform; a line the inbox does not understand is ignored, so a misspelt `Inbox: on` leaves it off. A `#` at the start of a line or after a space begins a comment, so a path cannot contain a space followed by `#`. The inbox is on only when the last `inbox:` line says `on`; a `store:` or `parked:` line the inbox does not understand is ignored. Give the store a directory of its own. No path is refused, and two choices go wrong. The inbox writes a `CLAUDE.md` and an `AGENTS.md` in the store for the front desk, so at a folder above your repositories every session below would read that note, and at a folder that has its own instructions file already (a client's configuration folder such as `~/.claude`) the note is never written, because the inbox does not replace an existing one.
 
 With the file absent or `inbox: off`, every tool answers that the inbox is off and nothing is written. The file is read at each call, so turning it on needs no restart. (`parked` is recorded for the skill rules that will use the inbox; nothing reads it yet.)
 
@@ -193,9 +193,18 @@ Every tool takes a required `cwd`, the caller's working directory. From it the s
 
 **Other clients.** Point the client's MCP configuration at the server in a checkout: `node /path/to/agent-skills/inbox/server/main.mjs` (Node 20 or later, no dependencies).
 
-Not there yet: nothing wakes a session. Until the inbox mod ships, a session learns of an answer by calling `mine`, and a front desk by calling `mine` or looping on `wait`.
+**The count on the status line (Claude Code).** The plugin's mod looks at the store when a session starts, after a clear, when a turn of the session completes, when one of its own inbox calls returns, when another session tells it of an entry, and once a minute. Each look does two things:
 
-The source is under `inbox/`: `core/` is the store library (plain JavaScript with its file access passed in), `server/` the MCP server. Tests: `node --test inbox/tests/*.test.mjs`.
+- It shows a count on the status line, `inbox 3`: for the front desk the open entries, for a work session the answers waiting in its checkout.
+- It keeps one file per running session in the store's `.sessions/`, so that after a `post` the front desks, and after an `answer` the work sessions of that checkout, are told at once and count again, instead of at their next look. The file goes when the session ends.
+
+The mod starts no turn: it never submits a prompt, and the message one session sends another about an entry is taken by the mod and not shown to the agent. An agent learns of an entry by calling `mine`; a front desk you are not watching calls `wait` in a loop, which returns when an entry appears or changes.
+
+The mod creates no store: until a tool call has made the store it writes nothing. A session below the store directory is a work session, as it is for the tools. The home directory is `USERPROFILE` on Windows and `HOME` elsewhere, for the mod and the server alike; where Claude Code does not say which platform it runs on and the two variables name different directories, the mod stays off. The mod tells the front desk from a work session, and one checkout from another, by comparing paths after resolving links. Two limits follow. A session opened through another spelling of the store or of its checkout that is not a link (a path in another letter case; on macOS, `/System/Volumes/Data/...`) can be seen differently by the mod and by the tools: it shows the wrong count, and gets no nudge for an answer; what an agent may do is decided by the tools and is not affected. And a session that is running without the mod while its registry file is still in the store (the plugin was turned off or its process killed mid-session) is sent each nudge as a one-line message, `inbox <entry id>`, which its model reads; the line carries nothing an agent wrote.
+
+Other clients have no mod: there a session learns of an answer by calling `mine`, and a front desk by calling `mine` or looping on `wait`.
+
+The source is under `inbox/`: `core/` is the store library (plain JavaScript with its file access passed in), `server/` the MCP server, `hooks/` the mod. Tests: `node --test inbox/tests/*.test.mjs` for the library and the server, `claude plugin test inbox` for the mod.
 
 ## Test-output filter hook
 
