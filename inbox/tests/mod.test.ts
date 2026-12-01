@@ -812,7 +812,9 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     w.status = 'never shown'
     w.rejecting = call
 
+    // The start returns and its scan has run, timer or no timer.
     await start($, REPO)
+    expect(w.status).toBe(expected.status)
     w.reply = { inbox: 'on', id: '2026-12-01-22a0', kind: 'question', status: 'open' }
     const ran = (await after($.tool.call({ tool: tool('post'), cwd: '/as/given', kind: 'question', title: 't' } as never))) as { text?: string }
     expect(ran.text).toBe(JSON.stringify(w.reply))
