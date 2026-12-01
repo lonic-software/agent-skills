@@ -64,7 +64,7 @@ function world(on: On, options: Options) {
     held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void> },
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
-    /** The session's directory cannot be had. */
+    /** The session's directory cannot be had, the next time it is asked for. */
     hasNoCwd: false,
     sends: [] as { to: string; text: string }[],
     gone: new Set<string>(),
@@ -158,7 +158,10 @@ function world(on: On, options: Options) {
   })
   on('session.cwd', () => {
     activity += 1
-    if (w.hasNoCwd) throw new Error('session.cwd failed')
+    if (w.hasNoCwd) {
+      w.hasNoCwd = false
+      throw new Error('session.cwd failed')
+    }
     return { value: options.cwd }
   })
   on('session.info', () => ({ value: (options.platform === null ? {} : { platform: options.platform ?? 'macos' }) as never }))
@@ -756,9 +759,12 @@ test('a registry write that fails or hangs holds back neither the count nor the 
 test('a tool call goes on with the directory it came with where the session’s cannot be had', async ($, on) => {
   const w = world(on, { cwd: REPO, id: 'work-19c' })
   w.makeStore()
+  w.entry('2026-12-01-19c0', 'question', 'answered')
   w.hasNoCwd = true
   w.reply = { inbox: 'on', role: 'work' }
   const ran = (await after($.tool.call({ tool: tool('mine'), cwd: '/as/given' } as never))) as { text?: string }
   expect(ran.text).toBe(JSON.stringify(w.reply))
   expect(w.cwds).toEqual(['/as/given'])
+  // The hook went on to its end: a hook that failed is skipped whole, and would have scanned nothing.
+  expect(w.status).toBe('inbox 1')
 })
