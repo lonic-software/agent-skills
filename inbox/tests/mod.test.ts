@@ -628,6 +628,12 @@ test('a file this load did not write, left by the load before a reload, goes at 
   w.makeStore()
   w.registered('work-reloaded', { role: 'work', project: PROJECT, dir: REPO })
   w.registered('work-another', { role: 'work', project: PROJECT, dir: REPO })
+  // An end before it has emptied the mod's record of what it wrote, so this one goes by its id.
+  w.id = 'work-before'
+  await turn($)
+  await end($, w, 'clear')
+  expect(w.registry('work-before')).toBe(undefined)
+  w.id = 'work-reloaded'
   await end($, w, 'other')
   expect(w.registry('work-reloaded')).toBe(undefined)
   expect(w.registry('work-another')).toEqual(WORK('work-another'))
