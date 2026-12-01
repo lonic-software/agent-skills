@@ -91,10 +91,9 @@ async function prompt($: EngineInterface, who: Who, scanned: Scanned) {
   const needing = scanned.entries.filter(entry =>
     who.role === 'front-desk' ? entry.status === 'open' && needsUser(entry.kind) : entry.status === 'answered' && posted.has(entry.id),
   )
-  if (needing.every(entry => prompted.has(entry.id))) return
-  if ((await $.prompt.read()).text !== '') return
   const fresh = needing.filter(entry => !prompted.has(entry.id))
   if (fresh.length === 0) return
+  if ((await $.prompt.read()).text !== '') return
   for (const entry of fresh) prompted.add(entry.id)
   const ids = fresh.map(entry => entry.id).join(', ')
   const text =

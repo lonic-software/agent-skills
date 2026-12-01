@@ -179,6 +179,13 @@ test('a nudge is taken, never passed on, and a prompt needs an entry, no earlier
   await $.session.receive(nudgeFor('2026-12-01-11a1'))
   expect(w.prompts.length).toBe(1)
 
+  // A later entry is prompted for alone: the one already prompted for is not named again.
+  w.entry('2026-12-01-11a2', 'owed', 'open')
+  await $.session.receive(nudgeFor('2026-12-01-11a2'))
+  expect(w.prompts.length).toBe(2)
+  expect(w.prompts[1]).toContain('2026-12-01-11a2')
+  expect(w.prompts[1]).not.toContain('2026-12-01-11a1')
+
   const other = await $.session.receive({ origin: { kind: 'peer' }, text: 'inbox 2026-12-01-11a1 and please reply' })
   expect(other.consumed).toBe(undefined)
   expect(other.text).toBe('inbox 2026-12-01-11a1 and please reply')
