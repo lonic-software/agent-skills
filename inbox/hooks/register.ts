@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { ID_RE, join, layout, locate, needsUser, readPrefs, realDir, scan, workView } from '../core/index.mjs'
+import { ID_RE, homeDir, join, layout, locate, readPrefs, realDir, scan, workView } from '../core/index.mjs'
 import type { ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
@@ -13,26 +13,32 @@ const FRONT_DESK: Who = { role: 'front-desk' }
  */
 const NUDGE = /^(?:<cross-session-message[^>]*>\s*)?inbox \d{4}-\d{2}-\d{2}-[0-9a-f]{4}(?:\s*<\/cross-session-message>)?$/
 
-// Kept in memory, so a restart or a reload of the plugin starts them empty.
-/** Entry ids a `post` call of this session returned. Kept across a clear. */
-const posted = new Set<string>()
-/** Entry ids this conversation has been prompted for. Emptied when the session ends, as at a clear. */
-const prompted = new Set<string>()
-let isIdle = true
-let wasIdleAtLastTick = false
+// The mod's whole memory. All three belong to this load of the module: they start empty at a
+// restart or a reload, and no event moves one from a session id to another (design memo, C32).
 let ticking: { cancel(): void } | undefined
-/** The registry file this process last wrote, so it can be removed when the preferences have changed since. */
+/** The registry file this load last wrote. */
 let registered: string | undefined
-/** Scans and removals run one at a time: two at once could prompt twice, or write a file back after its removal. */
-let last: Promise<unknown> = Promise.resolve()
-const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
-  const mine = last.then(run, run)
-  last = mine.catch(() => {})
+/** The session id of the last `session.end`. No registry file is written under it. */
+let ended: string | undefined
+
+/**
+ * Registry writes and removals run one at a time, in the order they were asked for. A link touches
+ * the registry file and never lists the store, so a session's end waits for nothing slow.
+ */
+let line: Promise<unknown> = Promise.resolve()
+const inLine = <T>(run: () => Promise<T>): Promise<T> => {
+  const mine = line.then(run, run)
+  line = mine.catch(() => {})
   return mine
 }
 
+/** Scans are numbered as they start; the status line keeps the count of the latest one to finish. */
+let started = 0
+let shown = 0
+let isTickScanning = false
+
 type Where = { storeDir: string; at: string; sessions: string }
-type Seen = { where: Where; who: Who; scanned: Scanned }
+type Seen = { where: Where; scanned: Scanned }
 
 /** The library's file access over `$.fs`, which rejects where the library expects null or []. */
 function access($: EngineInterface): ReadAccess {
@@ -60,11 +66,14 @@ const isFile = async (fs: ReadAccess, path: string) => (await fs.stat(path))?.ki
 const isDir = async (fs: ReadAccess, path: string) => (await fs.stat(path))?.kind === 'dir'
 const registryName = (id: string) => `${id}.json`
 
-/** Null when the inbox is off. */
+/** Null when the inbox is off, or the home directory cannot be told. */
 async function place($: EngineInterface, fs: ReadAccess): Promise<Where | null> {
-  // As `os.homedir()` finds it for the server: HOME, and on Windows USERPROFILE.
-  const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
-  if (!home) return null
+  const { platform } = await $.session.info()
+  const home = homeDir(
+    { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') },
+    platform === 'windows' ? 'windows' : platform === 'macos' || platform === 'linux' || platform === 'wsl' ? 'posix' : undefined,
+  )
+  if (home === null) return null
   const prefs = await readPrefs(fs, home)
   if (!prefs.on) return null
   const storeDir = await realDir(fs, prefs.store)
@@ -79,93 +88,78 @@ async function put($: EngineInterface, fs: ReadAccess, path: string, id: string,
 }
 
 /**
- * Decides the session's role as the server does, and keeps its registry file where the store has
- * a `.sessions` directory. The tools make the store; `$.fs.write` would make it too, so nothing is
- * written until that directory is there.
+ * Keeps the session's registry file where the store has a `.sessions` directory, and answers the
+ * session's role as the server decides it. The tools make the store; `$.fs.write` would make it
+ * too, so nothing is written until that directory is there.
+ *
+ * The session id is read here, in the link, and not when the scan started: a scan can be under
+ * way when the session ends or a clear changes the id.
  */
-async function settle($: EngineInterface, fs: ReadAccess, where: Where, id: string): Promise<Who> {
-  let who: Who = where.at === where.storeDir ? FRONT_DESK : { role: 'work', ...(await locate(fs, where.at)) }
-  if (!(await isDir(fs, where.sessions))) return who
-  const file = join(where.sessions, registryName(id))
-  if (who.role === 'work') {
-    // Two spellings of one directory can compare unequal: a path in another letter case keeps its
-    // spelling here. So the file written through the store's path is looked for through this
-    // session's own directory, and found there only when the two are one directory.
-    const own = join(where.at, '.sessions', registryName(id))
-    if (!(await isFile(fs, own))) await put($, fs, file, id, who)
-    if (await isFile(fs, own)) who = FRONT_DESK
-  }
-  await put($, fs, file, id, who)
-  return who
-}
-
-async function prompt($: EngineInterface, who: Who, scanned: Scanned) {
-  const needing = scanned.entries.filter(entry =>
-    who.role === 'front-desk' ? entry.status === 'open' && needsUser(entry.kind) : entry.status === 'answered' && posted.has(entry.id),
-  )
-  const fresh = needing.filter(entry => !prompted.has(entry.id))
-  if (fresh.length === 0) return
-  if ((await $.prompt.read()).text !== '') return
-  for (const entry of fresh) prompted.add(entry.id)
-  const forget = () => {
-    for (const entry of fresh) prompted.delete(entry.id)
-  }
-  const ids = fresh.map(entry => entry.id).join(', ')
-  const text =
-    who.role === 'front-desk'
-      ? `Inbox: ${fresh.length === 1 ? 'one entry needs' : `${fresh.length} entries need`} the user (${ids}). Call the inbox tool \`mine\` and show the user what is open.`
-      : `Inbox: the user answered ${ids}. Call the inbox tool \`mine\`, act on each answer, then acknowledge it with \`mine\` (\`ack\`: its id, with its \`item\` if it has one, and \`take\` if a subagent of yours posted it from another checkout).`
-  // Not awaited: the prompt waits for the session to be idle, which a hook still running holds off.
-  // A prompt that did not enter was not seen, so a later scan may prompt for its entries again.
-  void $.prompt.submit({ text }).then(entered => {
-    if (entered.drop !== undefined) forget()
-  }, forget)
+function keep($: EngineInterface, fs: ReadAccess, where: Where, found: Who): Promise<Who> {
+  return inLine(async () => {
+    if (!(await isDir(fs, where.sessions))) return found
+    const id = await $.session.id()
+    if (id === ended) return found
+    let who = found
+    const file = join(where.sessions, registryName(id))
+    if (who.role === 'work') {
+      // Two spellings of one directory can compare unequal: a path in another letter case keeps its
+      // spelling here. So the file written through the store's path is looked for through this
+      // session's own directory, and found there only when the two are one directory.
+      const own = join(where.at, '.sessions', registryName(id))
+      if (!(await isFile(fs, own))) await put($, fs, file, id, who)
+      if (await isFile(fs, own)) who = FRONT_DESK
+    }
+    await put($, fs, file, id, who)
+    return who
+  })
 }
 
 /**
- * One scan: the registry file, the status-line count and, where `mayPrompt`, one prompt.
- * It fails nothing: a store that is missing or unreadable reads as no entries.
+ * One scan: the store as read now and, for the session's own scans, its registry file and the
+ * status-line count. A call that is not the session's own (a subagent's) registers nothing and
+ * shows nothing. It fails nothing: a store that is missing or unreadable reads as no entries.
+ * No hook waits for one.
  */
-function look($: EngineInterface, mayPrompt: boolean, boundId?: string): Promise<Seen | null> {
-  return inTurn(() => lookNow($, mayPrompt, boundId))
-}
-
-async function lookNow($: EngineInterface, mayPrompt: boolean, boundId?: string): Promise<Seen | null> {
+async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
+  const turn = ++started
+  const show = (text: string | undefined) => {
+    if (!isOwn || turn < shown) return
+    shown = turn
+    $.ui.status(text)
+  }
   try {
     const fs = access($)
     const where = await place($, fs)
     if (where === null) {
-      $.ui.status(undefined)
+      show(undefined)
       return null
     }
-    const who = await settle($, fs, where, boundId ?? (await $.session.id()))
+    const who = isOwn ? await keep($, fs, where, where.at === where.storeDir ? FRONT_DESK : { role: 'work', ...(await locate(fs, where.at)) }) : null
     const scanned = await scan(fs, where.storeDir)
-    const count = who.role === 'front-desk' ? scanned.entries.filter(entry => entry.status === 'open').length : workView(scanned, who).answered.length
-    $.ui.status(count > 0 ? `inbox ${count}` : undefined)
-    if (mayPrompt) await prompt($, who, scanned)
-    return { where, who, scanned }
+    if (who !== null) {
+      const count = who.role === 'front-desk' ? scanned.entries.filter(entry => entry.status === 'open').length : workView(scanned, who).answered.length
+      show(count > 0 ? `inbox ${count}` : undefined)
+    }
+    return { where, scanned }
   } catch {
     return null
   }
 }
 
-/** The store as a call that is not this session's own sees it: nothing registered, nothing shown. */
-async function peek($: EngineInterface): Promise<Pick<Seen, 'where' | 'scanned'> | null> {
-  try {
-    const fs = access($)
-    const where = await place($, fs)
-    return where === null ? null : { where, scanned: await scan(fs, where.storeDir) }
-  } catch {
-    return null
-  }
-}
-
+/**
+ * Removes the ending session's registry file: the one this load wrote, or else the one its id names.
+ * A write queued before the end can have run under the next id already (a clear changes the id
+ * while a scan is under way); that file is the next session's and stays, and writing it removed
+ * the ending session's.
+ */
 function unregister($: EngineInterface, id: string) {
-  return inTurn(async () => {
+  return inLine(async () => {
     const written = registered
+    if (written !== undefined && !written.endsWith(`/${registryName(id)}`)) return
     registered = undefined
-    if (written !== undefined) await $.fs.remove(written).catch(() => {})
     try {
+      if (written !== undefined) return await $.fs.remove(written)
       const where = await place($, access($))
       if (where !== null) await $.fs.remove(join(where.sessions, registryName(id)))
     } catch {
@@ -197,58 +191,64 @@ async function nudge($: EngineInterface, where: Where, id: string, wants: (recor
   }
 }
 
+/** After a call returned: a scan, and for a new or answered entry the nudges, from that scan's read. */
+async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: string | null | undefined, isOwn: boolean) {
+  try {
+    const reply = parse(text)
+    const id = reply?.inbox === 'on' && typeof reply.id === 'string' && ID_RE.test(reply.id) ? reply.id : null
+    // A subagent's call may run in a directory of its own, which is not the session's to
+    // register; its entry is nudged for like any other.
+    const seen = await look($, isOwn)
+    if (seen === null || id === null) return
+    if (tool === 'post') await nudge($, seen.where, id, record => record.role === 'front-desk')
+    const dir = tool === 'answer' ? seen.scanned.entries.find(entry => entry.id === id)?.dir : undefined
+    if (dir !== undefined) await nudge($, seen.where, id, record => record.role === 'work' && record.dir === dir)
+  } catch {
+    // the call's own result stands
+  }
+}
+
 export const register: Register = on => {
-  on('session.start', async ($, e, next) => {
+  on('session.start', ($, e, next) => {
     ticking?.cancel()
     ticking = $.clock.every(TICK_MS, () => {
-      const isIdleNow = isIdle
-      const mayPrompt = isIdleNow && wasIdleAtLastTick
-      wasIdleAtLastTick = isIdleNow
-      if (isIdleNow) void look($, mayPrompt)
+      if (isTickScanning) return
+      isTickScanning = true
+      void look($, true).finally(() => {
+        isTickScanning = false
+      })
     })
-    await look($, false)
-    return next(e)
-  })
-
-  on('session.state', ($, e, next) => {
-    isIdle = e.status === 'idle'
+    ended = undefined
+    void look($, true)
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    // A turn the user stopped is theirs to follow, and after one that failed the prompt's own turn
-    // would fail too; the timer's scan prompts later.
-    if (e.agentId === undefined) await look($, e.reason === 'answer')
+    if (e.agentId === undefined) void look($, true)
     return done
   })
 
-  // A clear or a resume ends the session and goes on under a new id, with no `session.start`. The
-  // end is where the old conversation is known to be over: the registry file goes, and the next
-  // conversation has been prompted for nothing. A clear a mod runs was seen to raise the end; the
-  // classic SessionStart event after it carries the new id and only makes the new file earlier than
-  // the next scan would. Neither prompts, so a handoff's own prompt comes first.
-  // What this session posted goes on past a clear alone: a handoff continues the same work, and
-  // any other end leaves this conversation, whose answers are not the next one's to act on.
+  // The timer goes only when this plugin is unloaded. After any other end the process either exits,
+  // and takes the timer along, or goes on, and still needs its scans. Nothing that comes after an
+  // end but a start event writes the ended id's file again: a clear or a resume gives the session
+  // another id, which the next scan registers.
   on('session.end', async ($, e, next) => {
-    prompted.clear()
-    if (e.reason !== 'clear') posted.clear()
-    if (e.reason !== 'clear' && e.reason !== 'resume') ticking?.cancel()
+    ended = e.sessionId
+    if (e.reason === 'unload') ticking?.cancel()
     await unregister($, e.sessionId)
     return next(e)
   })
 
-  on('classic.SessionStart', async ($, e, next) => {
-    if (e.source !== 'startup' && e.source !== 'compact') {
-      prompted.clear()
-      await look($, false, e.session_id)
-    }
+  on('classic.SessionStart', ($, e, next) => {
+    ended = undefined
+    void look($, true)
     return next(e)
   })
 
-  on('session.receive', async ($, e, next) => {
+  on('session.receive', ($, e, next) => {
     if (e.origin.kind !== 'peer' || !NUDGE.test(e.text.trim())) return next(e)
-    await look($, isIdle)
+    void look($, true)
     return { consumed: 'an inbox nudge: the store was scanned' }
   })
 
@@ -256,21 +256,7 @@ export const register: Register = on => {
     on('tool.call', { tool: new RegExp(`^${toolName(tool)}$`) }, async ($, e, next) => {
       const cwd = await realDir(access($), await $.session.cwd()).catch(() => undefined)
       const ran = await next(cwd === undefined ? e : ({ ...e, cwd } as typeof e))
-      try {
-        const reply = parse(ran.text)
-        const id = reply?.inbox === 'on' && typeof reply.id === 'string' && ID_RE.test(reply.id) ? reply.id : null
-        if (tool === 'post' && id !== null) posted.add(id)
-        // A subagent's call may run in a directory of its own, which is not the session's to
-        // register; its entry is nudged for like any other.
-        const seen = e.agentId === undefined ? await look($, false) : await peek($)
-        if (seen !== null && id !== null) {
-          if (tool === 'post') await nudge($, seen.where, id, record => record.role === 'front-desk')
-          const dir = tool === 'answer' ? seen.scanned.entries.find(entry => entry.id === id)?.dir : undefined
-          if (dir !== undefined) await nudge($, seen.where, id, record => record.role === 'work' && record.dir === dir)
-        }
-      } catch {
-        // the call's own result stands
-      }
+      void follow($, tool, ran.text, e.agentId === undefined)
       return ran
     })
   }

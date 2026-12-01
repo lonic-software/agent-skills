@@ -155,7 +155,7 @@ The source is under `claude/mods/`. Each plugin has tests (`claude plugin test c
 
 ## Inbox
 
-The `inbox` plugin gives agent sessions and you one place to meet. A session posts what it needs from you (a question, an owed action) or wants you to know (a decision, a caveat, a report) through a tool; you read and answer everything in one **front desk** session instead of visiting each session. It is a stdio MCP server over a folder of plain Markdown files: other MCP clients can run the same server, and the store opens in any editor or in Obsidian. In Claude Code the plugin also carries a mod that wakes the session an entry is for.
+The `inbox` plugin gives agent sessions and you one place to meet. A session posts what it needs from you (a question, an owed action) or wants you to know (a decision, a caveat, a report) through a tool; you read and answer everything in one **front desk** session instead of visiting each session. It is a stdio MCP server over a folder of plain Markdown files: other MCP clients can run the same server, and the store opens in any editor or in Obsidian. In Claude Code the plugin also carries a mod that shows each session its count of waiting entries.
 
 ```sh
 claude plugin install inbox@lonic
@@ -193,13 +193,14 @@ Every tool takes a required `cwd`, the caller's working directory. From it the s
 
 **Other clients.** Point the client's MCP configuration at the server in a checkout: `node /path/to/agent-skills/inbox/server/main.mjs` (Node 20 or later, no dependencies).
 
-**Waking a session (Claude Code).** The plugin's mod looks at the store when a session starts, after a clear, when a turn completes, when one of the session's own inbox calls returns, and once a minute while the session is idle. Each look does three things:
+**The count on the status line (Claude Code).** The plugin's mod looks at the store when a session starts, after a clear, when a turn of the session completes, when one of its own inbox calls returns, when another session tells it of an entry, and once a minute. Each look does two things:
 
 - It shows a count on the status line, `inbox 3`: for the front desk the open entries, for a work session the answers waiting in its checkout.
-- It keeps one file per running session in the store's `.sessions/`, so that after a `post` the front desks, and after an `answer` the work sessions of that checkout, are told at once instead of at their next look.
-- At a completed turn or an idle minute it may submit one prompt telling the agent to call `mine`: at the front desk for an open question or owed action, in a work session for the answer to a question that session posted. It prompts once per entry per conversation, only while the session is idle and the prompt box is empty, and never at a start or straight after a clear.
+- It keeps one file per running session in the store's `.sessions/`, so that after a `post` the front desks, and after an `answer` the work sessions of that checkout, are told at once and count again, instead of at their next look. The file goes when the session ends.
 
-The mod creates no store: until a tool call has made the store it writes nothing. A session below the store directory is a work session, as it is for the tools. Two limits: an answer whose asking session has ended prompts nobody (it stays in the count and in `mine`), and a session opened through a second path to the store that is not a link (on macOS, `/System/Volumes/Data/...`) is the front desk to the mod and a work session to the tools.
+The mod starts no turn: it never submits a prompt, and the message one session sends another about an entry is taken by the mod and not shown to the agent. An agent learns of an entry by calling `mine`; a front desk you are not watching calls `wait` in a loop, which returns when an entry appears or changes.
+
+The mod creates no store: until a tool call has made the store it writes nothing. A session below the store directory is a work session, as it is for the tools. The home directory is `USERPROFILE` on Windows and `HOME` elsewhere, for the mod and the server alike; where Claude Code does not say which platform it runs on and the two variables name different directories, the mod stays off. One limit: a session opened through a second path to the store that is not a link (on macOS, `/System/Volumes/Data/...`) is the front desk to the mod and a work session to the tools.
 
 Other clients have no mod: there a session learns of an answer by calling `mine`, and a front desk by calling `mine` or looping on `wait`.
 

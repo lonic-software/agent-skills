@@ -65,7 +65,7 @@ export const TOOLS = [
   },
   {
     name: 'wait',
-    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. For clients that are not woken by the inbox mod.`,
+    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. Nothing else starts a turn for an entry: a front desk left unwatched calls this in a loop.`,
     inputSchema: {
       type: 'object',
       properties: {

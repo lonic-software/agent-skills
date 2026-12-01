@@ -13,6 +13,23 @@
 
 import { isAbsolute, join, normalize } from './project.mjs'
 
+/**
+ * The user's home directory, where the preference file is looked for. The server and the mod both
+ * call this, so they read the same file. An empty value counts as unset. With the platform not
+ * known, the answer is the one value the two variables give, and null where they give two.
+ * @param {{ HOME?: string | null, USERPROFILE?: string | null }} env
+ * @param {'windows' | 'posix' | undefined} platform
+ * @returns {string | null}
+ */
+export function homeDir(env, platform) {
+  const home = env.HOME || null
+  const profile = env.USERPROFILE || null
+  if (platform === 'windows') return profile
+  if (platform === 'posix') return home
+  if (home !== null && profile !== null && home !== profile) return null
+  return home ?? profile
+}
+
 export function prefsPath(home) {
   return join(home, '.claude', 'lonic', 'inbox.md')
 }
