@@ -23,7 +23,8 @@ let ended: string | undefined
 
 /**
  * Registry writes and removals run one at a time, in the order they were asked for. A link touches
- * the registry file and never lists the store, so a session's end waits for nothing slow.
+ * the registry file and never lists the store, so a session's end waits for no scan. It does wait
+ * for the links before it: a registry write that never returns holds the end back.
  */
 let line: Promise<unknown> = Promise.resolve()
 const inLine = <T>(run: () => Promise<T>): Promise<T> => {
@@ -121,11 +122,7 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
   const show = (text: string | undefined) => {
     if (!isOwn || turn < shown) return
     shown = turn
-    try {
-      $.ui.status(text)
-    } catch {
-      // nothing is shown; the scan goes on
-    }
+    $.ui.status(text)
   }
   try {
     const fs = access($)
@@ -220,18 +217,13 @@ async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: st
 export const register: Register = on => {
   on('session.start', ($, e, next) => {
     ticking?.cancel()
-    ticking = undefined
-    try {
-      ticking = $.clock.every(TICK_MS, () => {
-        if (isTickScanning) return
-        isTickScanning = true
-        void look($, true).finally(() => {
-          isTickScanning = false
-        })
+    ticking = $.clock.every(TICK_MS, () => {
+      if (isTickScanning) return
+      isTickScanning = true
+      void look($, true).finally(() => {
+        isTickScanning = false
       })
-    } catch {
-      // no timer: the other scans go on
-    }
+    })
     ended = undefined
     void look($, true)
     return next(e)
