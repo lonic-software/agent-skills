@@ -118,6 +118,18 @@ included. Data flow, state and contracts follow the ordinary design-first rules.
   states, in light and dark if the UI has both. The user looks at it, rather than reading prose
   about it. It lives in the repo that ships the UI, because the implementation is checked against
   it. Render-check it before showing it.
+  The page also carries:
+  - **Every container at its largest.** A component that holds a variable number of things is drawn
+    at the most it can hold, not at a demo size. A picker shown with three items says nothing about
+    two hundred.
+  - **One composed screen at true size.** Tokens and parts do not settle proportions or what goes
+    where. Show the main screen put together, with each region's size and rule.
+  - **How it carries over, when the page is not the UI's toolkit.** For a native or immediate-mode
+    UI, map each token and part to its counterpart there, and leave out effects that toolkit cannot
+    do cheaply.
+  - **The choices the user may disagree with**, listed at the end.
+- **Ask before drawing.** A few questions about intent (themes, density, character, what colour is
+  for) before the first draft, when the user has not already said.
 - **Settled means the user said so.** Iterate on the page with the user until they accept it, and
   their acceptance is the close. No attacker or grounder grades it.
 - **Then the whole UI follows it.** Every screen is built only from the approved system's tokens and
@@ -127,6 +139,11 @@ included. Data flow, state and contracts follow the ordinary design-first rules.
   enforce this with a mechanism rather than a reminder (delivery §D): for example, a check that
   fails on a colour or size literal outside the token source. A review of a UI diff is
   briefed with the page's path and told to check the diff against it (delivery §B owns the brief).
+- **Mock in the page first only what is new.** An interface that introduces a new part or a new
+  arrangement the system does not show is drawn in the page first, where it is cheap to change and
+  the user can try it, and settled there. An interface built only from existing parts goes straight
+  to the real UI and is checked by picture against the page. A web mock cannot show feel under real
+  input or load (drag, scroll, timing, scale), so it never stands in for checking those in the app.
 - **Unattended runs.** Settling the system is a question for the user, so queue-run §1d governs when
   it is asked and when the item is parked. Park it with the draft page ready. The agent never settles
   it alone.
