@@ -1,0 +1,17 @@
+{
+  "name": "inbox",
+  "version": "0.1.0",
+  "description": "One inbox between agent sessions and the user: sessions post questions, owed actions and reports through four tools (post, answer, mine, wait), and the user answers them in one front desk session. Off until ~/.claude/lonic/inbox.md says `inbox: on`.",
+  "author": {
+    "name": "kolonicsmate"
+  },
+  "homepage": "https://github.com/lonic-software/agent-skills",
+  "repository": "https://github.com/lonic-software/agent-skills",
+  "license": "Apache-2.0",
+  "mcpServers": {
+    "inbox": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/main.mjs"]
+    }
+  }
+}
