@@ -124,6 +124,15 @@ included. Data flow, state and contracts follow the ordinary design-first rules.
     two hundred.
   - **One composed screen at true size.** Tokens and parts do not settle proportions or what goes
     where. Show the main screen put together, with each region's size and rule.
+  - **Layout rules at every level, each one shown.** The composed screen shows one arrangement, not
+    the rules behind it. The page gives the rules from the whole screen down to one control: which
+    region gives way when space is short, what scrolls and what stays, the order and grouping of a
+    panel's content, how many controls share a row and which control a value gets. Each rule is
+    drawn, not only stated, and a few of the real screens are drawn by the rules, beside a picture
+    of how they look today when the UI already exists.
+  - **Contrast is measured, not judged by eye.** Every foreground is checked against each ground it
+    is drawn on, in each theme, against a stated floor. The page holds the table, with the pairs
+    left below the floor on purpose and what else carries their meaning.
   - **How it carries over, when the page is not the UI's toolkit.** For a native or immediate-mode
     UI, map each token and part to its counterpart there, and leave out effects that toolkit cannot
     do cheaply.
@@ -137,7 +146,9 @@ included. Data flow, state and contracts follow the ordinary design-first rules.
   one-off, such as a raw colour, a bespoke spacing or a component variant the system lacks, is a
   change to the system and goes back to the user first, never inline. Where the stack allows it,
   enforce this with a mechanism rather than a reminder (delivery §D): for example, a check that
-  fails on a colour or size literal outside the token source. A review of a UI diff is
+  fails on a colour or size literal outside the token source. The same goes for layout: screens are
+  built only from a small set of layout helpers that hold the page's rules, so a screen cannot place
+  by hand, and one sheet pictures every screen for checking against the page. A review of a UI diff is
   briefed with the page's path and told to check the diff against it (delivery §B owns the brief).
 - **Mock in the page first only what is new.** An interface that introduces a new part or a new
   arrangement the system does not show is drawn in the page first, where it is cheap to change and
