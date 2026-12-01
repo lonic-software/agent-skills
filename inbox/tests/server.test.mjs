@@ -79,14 +79,50 @@ test('a call in flight when the client goes away still finishes and is answered;
   child.stdin.write('this is not JSON\n')
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', params: post }) + '\n')
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait', arguments: { cwd: work, minutes: 5 } } }) + '\n')
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: post }) + '\n')
   child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: post }) + '\n')
   const started = Date.now()
   await new Promise(resolve => child.on('exit', resolve))
   assert.ok(Date.now() - started < 5000, 'the pending wait kept the server alive')
 
   assert.deepEqual(lines[0], { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'the line is not JSON' } })
-  assert.deepEqual(lines.map(m => m.id).sort(), [1, 2, null])
+  assert.deepEqual(lines.map(m => m.id).sort(), [1, 1, 2, null])
+  // The id of the wait still running is refused to a second call, which then posts nothing.
+  assert.deepEqual(lines[1], { jsonrpc: '2.0', id: 1, error: { code: -32600, message: 'a call with this id is still running' } })
   const posted = JSON.parse(lines.find(m => m.id === 2).result.content[0].text)
   const entries = readdirSync(join(home, '.claude', 'lonic', 'inbox', 'entries'))
   assert.deepEqual(entries, [`${posted.id}.md`], 'the id-less call posted an entry, or the answered one did not')
+})
+
+test('each kind of line gets the reply the protocol gives it, or none', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-server-')))
+  const child = spawn(process.execPath, [MAIN], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const lines = []
+  createInterface({ input: child.stdout }).on('line', line => lines.push(JSON.parse(line)))
+  const error = (id, code) => ({ id, code })
+  const ROWS = [
+    // a line, and the reply's id and error code (null: no reply)
+    ['', null],
+    ['   ', null],
+    ['not JSON', error(null, -32700)],
+    ['7', error(null, -32600)],
+    ['"text"', error(null, -32600)],
+    ['null', error(null, -32600)],
+    ['[{"jsonrpc":"2.0","id":90,"method":"ping"}]', error(null, -32600)],
+    ['{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}', error(null, -32600)],
+    ['{"jsonrpc":"2.0","id":91,"method":5}', error(91, -32600)],
+    ['{"jsonrpc":"2.0","id":92,"result":{}}', null],
+    ['{"jsonrpc":"2.0","method":"ping"}', null],
+    ['{"jsonrpc":"2.0","method":"notifications/initialized"}', null],
+    ['{"jsonrpc":"2.0","id":93,"method":"no/such"}', error(93, -32601)],
+    ['{"jsonrpc":"2.0","id":"s","method":"ping"}', { id: 's', code: undefined }],
+  ]
+  for (const [line] of ROWS) child.stdin.write(line + '\n')
+  child.stdin.end()
+  await new Promise(resolve => child.on('exit', resolve))
+  assert.deepEqual(
+    lines.map(m => ({ id: m.id, code: m.error?.code })),
+    ROWS.map(([, reply]) => reply).filter(reply => reply !== null),
+  )
+  assert.deepEqual(lines.at(-1), { jsonrpc: '2.0', id: 's', result: {} })
 })

@@ -31,8 +31,10 @@ export function layout(dir) {
 
 export const FRONT_DESK_NOTE = `# The inbox front desk
 
-This directory is the inbox store. A session opened here is the front desk: the one place where the
-user reads and answers what agent sessions in other projects posted.
+This directory is the inbox store. A session whose working directory is this directory is the front
+desk: the one place where the user reads and answers what agent sessions in other projects posted.
+This note is for that session only. A session working in a directory below this one is not the
+front desk, and should ignore the rest of this note.
 
 - Use the inbox tools, and pass this directory as \`cwd\` every time. \`mine\` lists every open entry by
   project, counts the answers still waiting for their session, and names files it could not read.

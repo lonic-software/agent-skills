@@ -2,12 +2,12 @@ import type { ReadAccess } from './store.mjs'
 
 export type Parked = 'inbox' | 'queue'
 export interface Prefs {
-  /** True only when the file says `inbox: on`. */
+  /** True only when the file's last `inbox:` line says `on`. */
   on: boolean
   /** The store directory, absolute. */
   store: string
   parked: Parked
-  /** Per-project overrides, by project key. */
+  /** Per-project overrides, by project key. An object with no prototype: a key is only data. */
   projects: Record<string, { parked?: Parked }>
 }
 export function prefsPath(home: string): string

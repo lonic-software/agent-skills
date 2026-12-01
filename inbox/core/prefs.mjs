@@ -1,5 +1,5 @@
-// The user's preference file, ~/.claude/lonic/inbox.md. Read here so the server, the mod and the
-// skills agree on whether the inbox is on and where its store is.
+// The user's preference file, ~/.claude/lonic/inbox.md. Read here so the server and the mod agree
+// on whether the inbox is on and where its store is.
 //
 //   inbox: on
 //   store: ~/.claude/lonic/inbox
@@ -8,7 +8,8 @@
 //   github.com/acme/widgets:
 //     parked: queue
 //
-// A `#` at the start of a line or after a space begins a comment.
+// The line grammar is the design memo's (docs/design/2026-12-01-inbox.md, claim C16, rules a to i),
+// and the table in tests/core.test.mjs has a row for each rule.
 
 import { isAbsolute, join, normalize } from './project.mjs'
 
@@ -22,38 +23,38 @@ export function defaultStore(home) {
 
 const parkedValue = v => (v === 'inbox' || v === 'queue' ? v : null)
 
+const FIELD = /^(inbox|store|parked):(.*)$/
+
 /**
  * @param {string | null} text the file's text; null or empty when there is no file
  * @param {string} home the user's home directory
  */
 export function parsePrefs(text, home) {
-  const prefs = { on: false, store: defaultStore(home), parked: 'inbox', projects: {} }
+  // Block keys are whatever the user wrote, so the blocks are held where no key means anything.
+  const prefs = { on: false, store: defaultStore(home), parked: 'inbox', projects: Object.create(null) }
   let block = null
-  for (const raw of (text ?? '').split(/\r?\n/)) {
-    const line = raw.replace(/(^|\s+)#.*$/, '')
-    if (line.trim() === '') continue
-    if (/^\s/.test(line)) {
-      const field = /^\s+([A-Za-z-]+):\s*(.*?)\s*$/.exec(line)
-      if (block !== null && field && field[1] === 'parked' && parkedValue(field[2])) {
-        prefs.projects[block].parked = field[2]
-      }
+  for (const raw of (text ?? '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s+)#.*$/, '').trimEnd()
+    if (line === '') continue
+    if (/^[ \t]/.test(line)) {
+      const field = FIELD.exec(line.trimStart())
+      const value = field?.[2].trim()
+      if (block !== null && field?.[1] === 'parked' && parkedValue(value)) prefs.projects[block].parked = value
       continue
     }
     block = null
-    const blockStart = /^(\S.*?):\s*$/.exec(line)
-    if (blockStart) {
-      block = blockStart[1]
+    const field = FIELD.exec(line)
+    if (field) {
+      const value = field[2].trim()
+      if (field[1] === 'inbox') prefs.on = value.toLowerCase() === 'on'
+      else if (field[1] === 'parked') prefs.parked = parkedValue(value) ?? prefs.parked
+      else {
+        const path = value === '~' ? home : value.startsWith('~/') ? join(home, value.slice(2)) : value
+        if (isAbsolute(path)) prefs.store = normalize(path)
+      }
+    } else if (line.endsWith(':')) {
+      block = line.slice(0, -1).trim()
       prefs.projects[block] ??= {}
-      continue
-    }
-    const field = /^([A-Za-z-]+):\s+(.*?)\s*$/.exec(line)
-    if (!field) continue
-    const [, key, value] = field
-    if (key === 'inbox') prefs.on = value.toLowerCase() === 'on'
-    else if (key === 'parked' && parkedValue(value)) prefs.parked = value
-    else if (key === 'store') {
-      const path = value === '~' ? home : /^~[\\/]/.test(value) ? join(home, value.slice(2)) : value
-      if (isAbsolute(path)) prefs.store = normalize(path)
     }
   }
   return prefs

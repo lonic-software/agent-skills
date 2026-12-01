@@ -1,7 +1,7 @@
 // The four inbox tools, over the core library. Nothing here touches stdio or node:fs, so the
 // tests call the tools with a file layer and a clock of their own.
 
-import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, isWithin, locate, needsUser, pairChanges, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
+import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
 
 export const SERVER = { name: 'inbox', version: '0.1.0' }
 
@@ -170,7 +170,8 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
         const storeDir = await realDir(fs, prefs.store)
         const store = createStore({ fs, dir: storeDir, now, sleep, ...(randomHex ? { randomHex } : {}) })
         const at = await realDir(fs, args.cwd)
-        const who = isWithin(storeDir, at) ? { role: 'front-desk' } : { role: 'work', ...(await locate(fs, at)) }
+        // The front desk is the store directory itself. A directory below it is a work session.
+        const who = at === storeDir ? { role: 'front-desk' } : { role: 'work', ...(await locate(fs, at)) }
         const result = await handlers[name]({ args, who, store, storeDir, signal })
         if (who.role === 'work' && !result.isError) await touch(store, who)
         return result

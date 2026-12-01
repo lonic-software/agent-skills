@@ -20,6 +20,8 @@ async function handle(m) {
   const isRequest = m.id !== undefined && m.id !== null
   // A message with no id is a notification: it gets no response, so it runs no tool either.
   if (!isRequest && REQUESTS.includes(m.method)) return
+  // An id names one call at a time, or a cancellation could not say which call it means.
+  if (isRequest && running.has(m.id)) return send({ id: m.id, error: { code: -32600, message: 'a call with this id is still running' } })
   if (m.method === 'initialize') {
     const protocolVersion = typeof m.params?.protocolVersion === 'string' ? m.params.protocolVersion : '2025-06-18'
     send({ id: m.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: SERVER } })
@@ -42,7 +44,10 @@ async function handle(m) {
   }
 }
 
+const invalid = message => send({ id: null, error: { code: -32600, message } })
+
 createInterface({ input: process.stdin }).on('line', line => {
+  if (line.trim() === '') return
   let message
   try {
     message = JSON.parse(line)
@@ -50,7 +55,12 @@ createInterface({ input: process.stdin }).on('line', line => {
     send({ id: null, error: { code: -32700, message: 'the line is not JSON' } })
     return
   }
-  if (message === null || typeof message !== 'object') return
+  // One message a line, and it is an object: MCP has no batches.
+  if (message === null || typeof message !== 'object' || Array.isArray(message)) return invalid('a message is one JSON object')
+  const { id, method } = message
+  if (id !== undefined && id !== null && typeof id !== 'string' && typeof id !== 'number') return invalid('an id is a string or a number')
+  if (method === undefined) return // a response to something this server never asked
+  if (typeof method !== 'string') return send({ id: id ?? null, error: { code: -32600, message: 'a method is a string' } })
   const done = handle(message)
     .catch(err => {
       if (message.id !== undefined && message.id !== null) send({ id: message.id, error: { code: -32603, message: String(err?.message ?? err) } })

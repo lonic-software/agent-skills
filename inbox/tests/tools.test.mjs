@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -66,10 +66,14 @@ test('transitions are guarded: a refused move names the state and leaves the fil
   const id = await ask(s.tools, s.work)
   const open = bytes(s.entry(id))
 
-  const fromWork = await s.tools('answer', { cwd: s.work, id, text: 'us-east' })
-  assert.equal(fromWork.isError, true)
-  assert.match(fromWork.refused, /only the front desk answers/)
-  assert.equal(bytes(s.entry(id)), open)
+  // The front desk is the store directory itself: a directory below it is a work session too.
+  for (const cwd of [s.work, join(s.store, 'entries')]) {
+    const fromWork = await s.tools('answer', { cwd, id, text: 'us-east' })
+    assert.equal(fromWork.isError, true, cwd)
+    assert.match(fromWork.refused, /only the front desk answers/)
+    assert.equal(bytes(s.entry(id)), open)
+  }
+  assert.equal((await s.tools('mine', { cwd: join(s.store, 'entries') })).role, 'work')
 
   const ackOpen = await s.tools('mine', { cwd: s.work, ack: id })
   assert.equal(ackOpen.isError, true)
@@ -200,6 +204,22 @@ test('a hand edit triggers nothing: mine returns what it returned before, and a 
   const midSave = await waiting(async () => truncateSync(s.entry(id)))('wait', { cwd: s.work, minutes: 1 })
   assert.deepEqual({ changed: midSave.changed, waited: midSave.waited_seconds }, { changed: false, waited: 60 })
   assert.deepEqual((await s.tools('mine', { cwd: s.store })).unreadable, [{ path: s.entry(id), reason: 'no frontmatter' }])
+  // Going unreadable and coming back within one wait is no change at all.
+  writeFileSync(s.entry(id), whole)
+  let step = 0
+  let t = Date.parse('2026-12-01T12:00:00Z')
+  const blink = toolsFor(s.home, {
+    now: () => new Date(t),
+    sleep: async ms => {
+      t += ms
+      step += 1
+      if (step === 1) truncateSync(s.entry(id))
+      if (step === 2) writeFileSync(s.entry(id), whole)
+    },
+  })
+  const blinked = await blink('wait', { cwd: s.work, minutes: 1 })
+  assert.deepEqual({ changed: blinked.changed, waited: blinked.waited_seconds, polledAfterItCameBack: step > 2 }, { changed: false, waited: 60, polledAfterItCameBack: true })
+  truncateSync(s.entry(id))
   const saved = await waiting(async () => writeFileSync(s.entry(id), whole))('wait', { cwd: s.work, minutes: 1 })
   assert.equal(saved.changed, true, 'a wait that began on an unreadable file reports the entry once it can be read')
 
@@ -373,13 +393,17 @@ test('an answer is acknowledged only by who it is for: its checkout, or a take; 
   assert.equal((await s.tools('mine', { cwd: main, ack: plain, item: 'B' })).acknowledged, plain)
 })
 
-test('first use writes the front desk notes, and a session below the store is the front desk', async () => {
+test('first use writes the front desk notes, and a store reached through a link is still the front desk', async () => {
   const s = setup({ prefs: 'inbox: on\nstore: ~/desk\n' })
   const desk = join(s.home, 'desk')
   await ask(s.tools, s.work)
-  for (const name of ['CLAUDE.md', 'AGENTS.md']) assert.match(bytes(join(desk, name)), /A session opened here is the front desk/)
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    assert.match(bytes(join(desk, name)), /A session whose working directory is this directory is the front\ndesk/)
+    assert.match(bytes(join(desk, name)), /A session working in a directory below this one is not the\nfront desk/)
+  }
   assert.deepEqual(readdirSync(desk).sort(), ['.locks', '.sessions', '.tmp', 'AGENTS.md', 'CLAUDE.md', 'done', 'entries', 'projects'])
-  assert.equal((await s.tools('mine', { cwd: join(desk, 'entries') })).role, 'front-desk')
+  symlinkSync(desk, join(s.home, 'linked'))
+  assert.equal((await s.tools('mine', { cwd: join(s.home, 'linked') })).role, 'front-desk')
   // A note the user rewrote is left alone.
   writeFileSync(join(desk, 'CLAUDE.md'), 'mine now\n')
   await s.tools('mine', { cwd: desk })

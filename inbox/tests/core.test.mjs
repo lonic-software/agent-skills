@@ -71,24 +71,60 @@ test('a checkout is the git top level, and work trees of one repository share a 
   assert.deepEqual(await locate(nodeFs, plain), { dir: plain, project: plain })
 })
 
-test('the preference file: off unless it says on, with a store path and per-project blocks', () => {
-  assert.deepEqual(parsePrefs(null, '/h'), { on: false, store: '/h/.claude/lonic/inbox', parked: 'inbox', projects: {} })
-  assert.equal(parsePrefs('inbox: off\n', '/h').on, false)
-  assert.equal(parsePrefs('inbox: yes\n', '/h').on, false)
-  const prefs = parsePrefs('# mine\ninbox: on\nstore: ~/notes/inbox/\nparked: queue\n\ngithub.com/acme/widgets:\n  parked: inbox\n/srv/local:\n  parked: nonsense\n', '/h')
-  assert.equal(prefs.on, true)
-  assert.equal(prefs.store, '/h/notes/inbox')
-  assert.equal(parkedFor(prefs, 'github.com/acme/widgets'), 'inbox')
-  assert.equal(parkedFor(prefs, '/srv/local'), 'queue')
-  assert.equal(parkedFor(prefs, 'github.com/else/where'), 'queue')
-  assert.equal(parsePrefs('inbox: on\nstore: relative/path\n', '/h').store, '/h/.claude/lonic/inbox')
-  assert.equal(parsePrefs('inbox: on   # for now\n# inbox: off\n', '/h').on, true)
-})
+// The preference file's grammar (the design memo's claim C16), one row or more for each rule.
+// Expected results are literals, compared with their prototypes: a block list is an object with none.
+const blocks = (entries = []) => {
+  const out = Object.create(null)
+  for (const [key, value] of entries) out[key] = value
+  return out
+}
+const DEFAULTS = { on: false, store: '/h/.claude/lonic/inbox', parked: 'inbox' }
+const README_EXAMPLE = /Create `~\/\.claude\/lonic\/inbox\.md`:\n\n```\n([\s\S]*?)```/.exec(readFileSync(new URL('../../README.md', import.meta.url), 'utf8'))[1]
+const PREFS = [
+  // rule, file text, what differs from the defaults, the blocks
+  ['no file', null, {}, []],
+  ['README example', README_EXAMPLE, { on: true }, [['github.com/acme/widgets', { parked: 'queue' }]]],
+  ['a: CRLF and a byte-order mark', '\uFEFFinbox: on\r\nparked: queue\r\n', { on: true, parked: 'queue' }, []],
+  ['b: a comment line, and a comment after a value', '# inbox: off\ninbox: on   # for now\n\t# indented comment\n', { on: true }, []],
+  ['b: a # with no space before it is part of the value', 'inbox: on\nstore: /notes/in#box\n', { on: true, store: '/notes/in#box' }, []],
+  ['b: a comment cuts a value at the white space before it', 'inbox: on\nstore: /notes/inbox #1\n', { on: true, store: '/notes/inbox' }, []],
+  ['c: a blank line leaves a block open', 'k:\n\n  # note\n  parked: queue\n', {}, [['k', { parked: 'queue' }]]],
+  ['c: a tab indents', 'k:\n\tparked: queue\n', {}, [['k', { parked: 'queue' }]]],
+  ['d: a known key with only a comment is a field, not a block', 'inbox: # on\n', {}, []],
+  ['d: a bare known key is a field, not a block', 'inbox:\nstore:\nparked:\n', {}, []],
+  ['d: a value ending in a colon opens no block', 'inbox: on\nstore: C:\n', { on: true }, []],
+  ['d: no space after the colon', 'inbox:on\nparked:queue\nstore:/s\n', { on: true, parked: 'queue', store: '/s' }, []],
+  ['d: a value is read as written, without quoting', 'inbox: "on"\nstore: "/quoted"\n', {}, []],
+  ['d: another key that starts the same is not the field', 'inboxes: on\n', {}, []],
+  ['e: a block key is the text before the last colon, trimmed', 'C:\\repo :\n  parked: queue\nhost:22/x:\n', {}, [['C:\\repo', { parked: 'queue' }], ['host:22/x', {}]]],
+  ['f: only parked is read in a block, with a known value', 'k:\n  parked: nonsense\n  inbox: on\n  store: /x\nj:\n  parked:queue\n', {}, [['k', {}], ['j', { parked: 'queue' }]]],
+  ['f: an indented line with no block open is ignored', '  inbox: on\n  parked: queue\n', {}, []],
+  ['g: any other line is ignored and closes the block', 'k:\nstray words\n  parked: queue\n', {}, [['k', {}]]],
+  ['g: a top-level field closes the block', 'k:\ninbox: on\n  parked: queue\n', { on: true }, [['k', {}]]],
+  ['h: on in any letter case', 'inbox: ON\n', { on: true }, []],
+  ['h: any other value is off', 'inbox: yes\n', {}, []],
+  ['h: a later line with another value turns it off', 'inbox: on\ninbox: disabled\n', {}, []],
+  ['h: a later bare line turns it off', 'inbox: on\ninbox:\n', {}, []],
+  ['h: the last inbox line decides', 'inbox: off\ninbox: on\n', { on: true }, []],
+  ['h: an unrecognised store is ignored, the last recognised one wins', 'store: /first\nstore: /second\nstore: relative\n', { store: '/second' }, []],
+  ['h: an unrecognised parked is ignored', 'parked: queue\nparked: both\n', { parked: 'queue' }, []],
+  ['h: the home directory, and a path under it', 'store: ~\n', { store: '/h' }, []],
+  ['h: a path under the home directory is normalized', 'store: ~/notes/inbox/\n', { store: '/h/notes/inbox' }, []],
+  ['i: a block named __proto__ is a project like any other', '__proto__:\n  parked: queue\nconstructor:\n  parked: queue\n', {}, [['__proto__', { parked: 'queue' }], ['constructor', { parked: 'queue' }]]],
+]
 
-test("the README's example preference file means what the README says", () => {
-  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
-  const example = /Create `~\/\.claude\/lonic\/inbox\.md`:\n\n```\n([\s\S]*?)```/.exec(readme)[1]
-  assert.deepEqual(parsePrefs(example, '/h'), { on: true, store: '/h/.claude/lonic/inbox', parked: 'inbox', projects: { 'github.com/acme/widgets': { parked: 'queue' } } })
+test('the preference file reads by its grammar', () => {
+  for (const [rule, text, differs, entries] of PREFS) {
+    assert.deepStrictEqual(parsePrefs(text, '/h'), { ...DEFAULTS, ...differs, projects: blocks(entries) }, rule)
+  }
+  // A block's key touches nothing but the result.
+  const prefs = parsePrefs('parked: inbox\n__proto__:\n  parked: queue\nk:\n', '/h')
+  assert.equal(Object.hasOwn(prefs.projects, '__proto__'), true)
+  assert.equal({}.parked, undefined)
+  assert.equal(parkedFor(prefs, '__proto__'), 'queue')
+  assert.equal(parkedFor(prefs, 'k'), 'inbox')
+  assert.equal(parkedFor(prefs, 'github.com/else/where'), 'inbox')
+  assert.equal(parkedFor(parsePrefs('parked: queue\nk:\n  parked: inbox\n', '/h'), 'k'), 'inbox')
 })
 
 test('an entry keeps its text, its unknown lines and awkward values through a rewrite', () => {
