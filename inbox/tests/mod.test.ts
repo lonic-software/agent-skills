@@ -56,7 +56,9 @@ function world(on: On, options: Options) {
   /** Each of the mod's calls into the engine passes here on its way to its answer. */
   function called(call: Call) {
     activity += 1
-    if (w.rejecting === call) throw new Error(`${call} failed`)
+    if (w.rejecting !== call) return
+    w.failed += 1
+    throw new Error(`${call} failed`)
   }
   /** The kit's clock answers `clock.every`; an event has one answer, so this goes in front of it. */
   const onClock = ((name: string, ...rest: unknown[]) => {
@@ -83,6 +85,8 @@ function world(on: On, options: Options) {
     isRefusingWrites: false,
     /** This call into the engine fails every time it is made. */
     rejecting: undefined as Call | undefined,
+    /** How many times that call was made and failed. */
+    failed: 0,
     sends: [] as { to: string; text: string }[],
     gone: new Set<string>(),
     prompts: [] as string[],
@@ -686,14 +690,16 @@ test('a changed store line moves the registry file, and the file written is the 
 
   // A previous file that cannot be removed stays, and does not stop the new one or the count.
   w.mkdir('/third/.sessions')
+  w.mkdir('/third/entries')
+  w.file('/third/entries/2026-12-01-21a0.md', w.files.get('/store/entries/2026-12-01-21a0.md') ?? '')
+  w.status = 'left over'
   w.file(PREFS, 'inbox: on\nstore: /third\n')
   w.rejecting = 'fs.remove'
-  w.status = 'left over'
   await turn($)
   w.rejecting = undefined
   expect(JSON.parse(w.files.get('/third/.sessions/work-21.json') ?? 'null')).toEqual(WORK('work-21'))
   expect(w.files.has('/elsewhere/.sessions/work-21.json')).toBe(true)
-  expect(w.status).toBe(undefined)
+  expect(w.status).toBe('inbox 1')
 
   // The inbox is turned off while the session runs: the count goes, and its file when it ends.
   w.file(PREFS, 'inbox: off\n')
@@ -814,8 +820,9 @@ const FAILURES: Record<Call, Outcome> = {
   'clock.every': fine,
 }
 
-// Its enforcer is `mod-calls.test.mjs`: every call the mod's source makes into the engine has a
-// row here, and no other.
+// Its enforcer is `mod-calls.test.mjs`, in the Node suite (`node --test inbox/tests/*.test.mjs`),
+// which this suite cannot run: every call the mod's sources make into the engine has a row here,
+// and no other. A change to the mod runs both suites.
 for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)) {
   test(`with ${call} failing, the tool call returns, the end returns, and what does not need it goes on`, async ($, on) => {
     const expected = FAILURES[call]
@@ -847,6 +854,8 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     // the mod does not remember, for a session whose directory cannot be had.
     if (!expected.registered) w.registered(id, { role: 'work', project: PROJECT, dir: REPO })
     expect(await returns(end($, w, 'other'))).toBe(true)
+    // The row failed something: its call was made, and passed the world's one gate.
+    expect(w.failed).toBeGreaterThan(0)
     const isRemovable = call !== 'fs.remove' && FAILURES[call] !== off
     expect(w.registry(id)).toEqual(isRemovable ? undefined : WORK(id))
     expect(w.registry('fd-1-live')).toEqual(FRONT('fd-1-live'))

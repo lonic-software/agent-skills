@@ -8,7 +8,12 @@ import { test } from 'node:test'
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('every call the mod makes into the engine has a row in the failure table', () => {
-  const made = new Set([...read('../hooks/register.ts').matchAll(/\$\.([a-z]+\.[A-Za-z]+)\(/g)].map(match => match[1]))
+  // Every source under hooks/, with white space allowed inside a call's spelling.
+  const sources = readdirSync(new URL('../hooks/', import.meta.url)).filter(name => /\.tsx?$/.test(name))
+  assert.ok(sources.includes('register.ts'))
+  const made = new Set(
+    sources.flatMap(name => [...read(`../hooks/${name}`).matchAll(/\$\s*\??\.\s*([a-z]+)\s*\??\.\s*([A-Za-z]+)\s*(?:\?\.)?\(/g)].map(match => `${match[1]}.${match[2]}`)),
+  )
   const tests = read('./mod.test.ts')
   const table = tests.slice(tests.indexOf('const FAILURES: Record<Call, Outcome> = {'), tests.indexOf('\n}\n', tests.indexOf('const FAILURES')))
   const rows = [...table.matchAll(/^  '([a-z]+\.[A-Za-z]+)':/gm)].map(match => match[1])
