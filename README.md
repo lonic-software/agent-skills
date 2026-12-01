@@ -172,7 +172,7 @@ github.com/acme/widgets:          # optional per-project override, keyed like th
   parked: queue
 ```
 
-A `#` at the start of a line or after a space begins a comment, so a path cannot contain a space followed by `#`. The inbox is on only when the last `inbox:` line says `on`; a `store:` or `parked:` line the inbox does not understand is ignored. Give the store a directory of its own: the inbox writes a `CLAUDE.md` there for the front desk, and nothing stops you from pointing `store:` at a folder above your repositories, where every session below would read that note.
+The three keys are written in lower case with the colon directly after, and the home shorthand is `~/` on every platform; a line the inbox does not understand is ignored, so a misspelt `Inbox: on` leaves it off. A `#` at the start of a line or after a space begins a comment, so a path cannot contain a space followed by `#`. The inbox is on only when the last `inbox:` line says `on`; a `store:` or `parked:` line the inbox does not understand is ignored. Give the store a directory of its own: the inbox writes a `CLAUDE.md` there for the front desk, and nothing stops you from pointing `store:` at a folder above your repositories, where every session below would read that note.
 
 With the file absent or `inbox: off`, every tool answers that the inbox is off and nothing is written. The file is read at each call, so turning it on needs no restart. (`parked` is recorded for the skill rules that will use the inbox; nothing reads it yet.)
 
