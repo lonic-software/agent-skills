@@ -258,12 +258,13 @@ stop's one line, the line the notification leads with; `ref` is the queue's loca
   session, for instance in the prompt that starts the run again.
 
 The reply decides, with no `mine` call first. With no inbox tool, a reply of `inbox: 'off'`, or a
-refusal that cannot be corrected, the report is printed only. A refusal that can be corrected (a
-body line that reads as an Answer heading, a title of more than one line) is corrected and the post
-made again. The notification is then the stop's line with a short tail saying the report is at the
+refusal that cannot be corrected, the report is printed only. A refusal that can be corrected (for
+example a body line that reads as an Answer heading, or a title or `ref` of more than one line) is
+corrected and the post made again. The notification is then the stop's line with a short tail saying the report is at the
 front desk, or that the post was refused, still under 200 characters. The printed report stays the
-turn's final message and comes last; when it was posted, it names the entry's id. A stop carried
-out twice posts twice.
+turn's final message and comes last; when it was posted, it names the entry's id. Whether the
+notification was sent is known only after the post, so the printed report alone says so, and the
+posted copy leaves it out. A stop carried out twice posts twice.
 
 ## Decision authority
 
