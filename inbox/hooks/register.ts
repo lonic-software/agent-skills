@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { DESK_KINDS, ID_RE, TYPED_KEEP, addresses, configDir, dirname, homeDir, isDeskKind, join, layout, locate, parseEntry, readPrefs, realDir, readTyped, registry, scan, shownTo, typedPath, waitingCount } from '../core/index.mjs'
+import { DESK_KINDS, ID_RE, TYPED_KEEP, addresses, configDir, dirname, homeDir, isDeskKind, join, layout, locate, needsUser, parseEntry, readPrefs, realDir, readTyped, registry, scan, shownTo, speakUp, typedPath, waitingCount } from '../core/index.mjs'
 import type { DeskKind, ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
@@ -9,9 +9,10 @@ const FRONT_DESK: Who = { role: 'front-desk' }
 
 /**
  * A nudge is `inbox <entry id>` and nothing else. It arrives inside the engine's envelope for a
- * message from another session, so the envelope's two tags are allowed around it.
+ * message from another session, so the envelope's two tags are allowed around it. The three groups
+ * are what stands before the nudge, the id, and what stands after it.
  */
-const NUDGE = /^(?:<cross-session-message[^>]*>\s*)?inbox \d{4}-\d{2}-\d{2}-[0-9a-f]{4}(?:\s*<\/cross-session-message>)?$/
+const NUDGE = /^(<cross-session-message[^>]*>\s*)?inbox (\d{4}-\d{2}-\d{2}-[0-9a-f]{4})(\s*<\/cross-session-message>)?$/
 
 /**
  * What a front desk's mod sends the work sessions a request or a message is addressed to: the
@@ -281,6 +282,27 @@ async function isAsked($: EngineInterface, id: string, kind: DeskKind): Promise<
   }
 }
 
+/**
+ * Whether a nudge for `id` is one to tell the user of: this session is a front desk, and the store
+ * holds, in the file the id names, an entry of that id that is open and needs the user. The
+ * session is a front desk when its directory is the store's, the two paths compared as a scan
+ * compares them. The one file is read, and nothing is remembered: the same nudge is asked about
+ * anew each time. A step that fails answers no: a directory or a platform that cannot be had, a
+ * preference file or an entry that cannot be read. A path that cannot be resolved is not such a
+ * step: it is compared as spelled, as everywhere in the mod.
+ */
+async function isForUser($: EngineInterface, id: string): Promise<boolean> {
+  try {
+    const fs = access($)
+    const where = await place($, fs)
+    if (where === null || (await sessionDir($)) !== where.storeDir) return false
+    const parsed = parseEntry((await fs.read(join(layout(where.storeDir).entries, `${id}.md`))) ?? '')
+    return parsed.ok && parsed.entry.id === id && parsed.entry.status === 'open' && needsUser(parsed.entry.kind)
+  } catch {
+    return false
+  }
+}
+
 function parse(text: string | null | undefined): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text ?? '')
@@ -373,15 +395,22 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The one event at which the mod lets a turn start: the sentence of a request or a message, for
-  // an entry of that kind the store holds, open, for this session. The store decides it each time;
-  // the mod remembers nothing.
+  // The one event at which the mod lets a turn start. In a work session: the sentence of a request
+  // or a message, for an entry of that kind the store holds, open, for this session. At a front
+  // desk: the nudge for an open entry that needs the user, with the speak-up sentence put where the
+  // nudge was and the envelope left as it came. A nudge delivered to one of the session's agents is
+  // taken as before: an agent has no user to tell. The store decides it each time; the mod
+  // remembers nothing.
   on('session.receive', ($, e, next) => {
     if (e.origin.kind !== 'peer') return next(e)
     const text = e.text.trim()
-    if (NUDGE.test(text)) {
-      void look($, true)
-      return { consumed: 'an inbox nudge: the store was scanned' }
+    const nudge = NUDGE.exec(text)
+    if (nudge !== null) {
+      const [, before = '', id = '', behind = ''] = nudge
+      return isForUser($, id).then(isToldOf => {
+        void look($, true)
+        return isToldOf && e.agentId === undefined ? next({ ...e, text: `${before}${speakUp(id)}${behind}` }) : { consumed: 'an inbox nudge: the store was scanned' }
+      })
     }
     for (const { kind, sentence } of WAKES) {
       const id = sentence.exec(text)?.[1]
