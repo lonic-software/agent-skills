@@ -183,7 +183,7 @@ export function workView(scanned, who) {
   const view = { answered: [], open: [], elsewhere: { answered: [], open: [] }, requests: [] }
   for (const entry of scanned.entries) {
     if (entry.kind === 'request') {
-      if (entry.status === 'open' && addresses(entry, { role: 'work', ...who })) view.requests.push(present(entry))
+      if (entry.status === 'open' && addresses(entry, who)) view.requests.push(present(entry))
       continue
     }
     if (entry.project !== who.project) continue
@@ -346,9 +346,11 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
       return update(id, entry => {
         const given = typeof text === 'string' ? trimBlankLines(text) : ''
         if (entry.kind === 'request') {
-          if (who.role !== 'work') return { refused: `a request is answered by a work session it is addressed to, never by the front desk. Close entry ${id} by passing its id to mine as ack; nothing changed` }
-          if (entry.project !== who.project) return { refused: `entry ${id} is addressed to the work sessions of another project (${entry.project}); nothing changed` }
-          if (!addresses(entry, who)) return { refused: `entry ${id} is addressed to another checkout (${entry.dir}); nothing changed` }
+          if (!addresses(entry, who)) {
+            if (who.role !== 'work') return { refused: `a request is answered by a work session it is addressed to, never by the front desk. Close entry ${id} by passing its id to mine as ack; nothing changed` }
+            const whose = entry.project !== who.project ? `the work sessions of another project (${entry.project})` : `another checkout (${entry.dir})`
+            return { refused: `entry ${id} is addressed to ${whose}; nothing changed` }
+          }
           if (entry.status !== 'open') return stateRefusal(entry, 'open')
           if (given === '') return { refused: `a reply to a request needs \`text\`, a short status report: text typed into the file of entry ${id} is not one; nothing changed` }
           return { ...entry, answer: given, answered: now().toISOString(), status: 'answered' }

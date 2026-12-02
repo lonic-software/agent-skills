@@ -25,7 +25,7 @@ export const KEYS: string[]
 export const ID_RE: RegExp
 export const REQUEST_TITLE: string
 /** Whether a request, or the target of one, is addressed to this session. */
-export function addresses(target: { project: string; dir: string }, who: { role?: unknown; project?: unknown; dir?: unknown }): boolean
+export function addresses(target: { project: string; dir: string }, who: { project?: unknown; dir?: unknown }): boolean
 /** A question or an owed action needs the user; the other kinds inform them. */
 export function needsUser(kind: string): boolean
 export function isAnswerHeading(line: string): boolean

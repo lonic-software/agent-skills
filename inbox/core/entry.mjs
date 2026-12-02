@@ -17,11 +17,12 @@ export function needsUser(kind) {
 export const REQUEST_TITLE = 'The front desk asks for a status report.'
 
 /**
- * Whether a request, or the target of one about to be posted, is addressed to this session: a
- * work session of its project, and of its checkout when it names one.
+ * Whether a request, or the target of one about to be posted, is addressed to this session: one of
+ * its project, and of its checkout when it names one. The front desk has neither, so it is never
+ * addressed.
  */
 export function addresses(target, who) {
-  return who.role === 'work' && target.project === who.project && (target.dir === '' || target.dir === who.dir)
+  return target.project === who.project && (target.dir === '' || target.dir === who.dir)
 }
 
 /**

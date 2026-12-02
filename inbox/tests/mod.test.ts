@@ -918,6 +918,9 @@ const byTo = (a: { to: string }, b: { to: string }) => (a.to < b.to ? -1 : 1)
 test('a posted request wakes the work sessions it is addressed to, with the fixed sentence, and nobody else', async ($, on) => {
   const w = world(on, { cwd: '/store', id: 'fd-30' })
   w.makeStore()
+  // The store is itself a checkout of the project asked, so only its being the store keeps the
+  // front desk from being one of the sessions a request is addressed to.
+  w.file('/store/.git/config', '[remote "origin"]\n\turl = https://github.com/acme/widgets.git\n')
   w.registered('work-here', { role: 'work', project: PROJECT, dir: REPO })
   w.registered('work-elsewhere', { role: 'work', project: PROJECT, dir: '/work/other' })
   // Another project's session in a directory of the same name: the checkout alone picks nobody.
