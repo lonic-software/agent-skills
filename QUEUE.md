@@ -89,7 +89,10 @@ first in importance and that the panel comes last; the rest of the order is not 
   (deferred from part 1b, design memo `docs/design/2026-12-02-desk-relay.md`, limits).
 - [ ] **14. A store's front desk notes follow the version.** `CLAUDE.md` and `AGENTS.md` in the
   store are written once, where missing, so a store made by an older version never tells its front
-  desk about requests or messages. Found in the live run of part 1b.
+  desk about requests or messages. Found in the live run of part 1b. Deleting them does not settle
+  it either: the next tool call from any session, an older one included, writes them back in that
+  session's version. The newest version that wrote to a store should win, and an older session
+  should never write its notes over a newer store's (added 2026-12-02, see items 18–21).
 - [ ] **15. Left-over prompts files are swept away.** A front desk's `.typed` file can outlive its
   registry file (a session that died without an end, an end while the inbox was off). The server
   does not read it unless that session is resumed and registers again, and nothing removes it. A prompt's record could also take its session id when
@@ -107,7 +110,27 @@ first in importance and that the panel comes last; the rest of the order is not 
   when something else delivers it to one. The line for a question or an owed action is taken when it
   reaches an agent (part 1c); decide whether the two sentences should be too. Found in the review of
   part 1c; the code is from parts 1a and 1b.
-- [ ] **18. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+  Items 18–21 are about moving to a new version of the inbox and the skillset. Today every release
+  ends the same way: running sessions keep the old version until they restart, a busy interactive
+  session can only be stopped by killing it, and the store's notes cannot be cleaned up while an
+  older session runs. Proposed at the front desk on 2026-12-02, to be looked at on 2026-12-03; not
+  designed, and the order among them is not confirmed.
+- [ ] **18. Version skew is harmless.** The store records the newest protocol version that wrote
+  to it. Sessions on an older version keep working against it, but never write over what a newer
+  one wrote (item 14 is one case). The store's format stays backward-compatible by policy, so that
+  only a change to the format itself needs every session restarted.
+- [ ] **19. Tools reload without a restart.** The inbox server notices that a newer version is
+  installed, restarts itself and tells Claude Code its tool list changed, so a running session gets
+  new tools (such as `start`) without a restart. Instruction text already in a session's context
+  stays old. Starts with a spike: does Claude Code pick up a changed tool list mid-session?
+- [ ] **20. Upgrading by drain and restart.** On an upgrade the front desk asks every registered
+  session to stop at the end of its turn and say where it stopped (part 1e), then starts or resumes
+  each on the new version (parts 1d and 1f), with the user confirming as those parts require. The
+  front desk itself holds no work state and simply restarts. Needs parts 1e and 1f.
+- [ ] **21. Work sessions run in the background by default.** A `claude --bg` session can be
+  stopped and respawned cleanly; an interactive one in a terminal can only be killed. Decide whether
+  work sessions are started in the background by default, with `claude attach` for watching one.
+- [ ] **22. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
   desk conversation. Last, after everything above.
 
 ## Decided against
