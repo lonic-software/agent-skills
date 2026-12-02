@@ -13,16 +13,30 @@ first in importance and that the panel comes last; the rest of the order is not 
 ## Inbox
 
 - [ ] **1. The front desk as mediator.** The front desk is the one place the user talks to every
-  other session through. Needs a design first. It covers:
-  - managing sessions: starting one in a known project and resuming one that stopped (the store
-    already lists each project's checkouts);
-  - talking to sessions: "how is project X doing" makes the front desk ask that project's session
-    for a status report and relay the reply, instead of reading the repository itself;
-  - speaking up: when an entry arrives, the front desk tells the user without being asked to watch.
-    This was cut from slice 2 (design memo `docs/design/2026-12-01-inbox.md`, version 8) because the
-    design did not say who owns the mod's memory when a session ends, clears, resumes or reloads;
-  - a session that finishes or stops to wait for the user says so, so the store knows its state.
-    Today only a queue run posts a report when it stops; a bare `/powerup` stop posts nothing.
+  other session through. It was split into parts on 2026-12-02, each with its own design and pull
+  request; the item is ticked when the last part merges.
+  - [ ] **1a. Asking for status.** "How is project X doing" makes the front desk ask that project's
+    session for a status report and relay the reply, instead of reading the repository itself.
+    Designed (`docs/design/2026-12-02-desk-ask.md`) and implemented in pull request #32.
+  - [ ] **1b. Relaying the user's words.** The front desk passes on what the user says to a
+    session, quoted as theirs. It needs an entry kind of its own that carries text; a status
+    request carries none. Not designed.
+  - [ ] **1c. Speaking up.** When an entry that needs the user arrives, the front desk tells the
+    user without being asked to watch. This was cut from slice 2 (design memo
+    `docs/design/2026-12-01-inbox.md`, version 8) because the design did not say who owns the mod's
+    memory when a session ends, clears, resumes or reloads. Not designed.
+  - [ ] **1d. Managing sessions.** Starting a session in a known project and resuming one that
+    stopped (the store already lists each project's checkouts). Not designed.
+  - [ ] **1e. A session says where it stopped.** A session that finishes or stops to wait for the
+    user says so, so the store knows its state. Today only a queue run posts a report when it
+    stops; a bare `/powerup` stop posts nothing. Not designed.
+
+  Decided by the user on 2026-12-02, and binding on every part:
+  - The front desk may ask a session for status without confirming with the user first, and
+    relays the user's words quoted as theirs. It never instructs a session on its own initiative.
+  - Starting or resuming a session is confirmed with the user each time.
+  - The front desk speaks up by itself only for entries that need the user (a question or an owed
+    action).
 - [ ] **2. The queue and ideas in the store.** A project's queue can live in the store, chosen per
   project. An idea is a queue item whose work is "explore this", so both are one thing. The front
   desk can file one for a project. Touches queue-run's queue lookup and queue-fleet's `fleet` tool,
