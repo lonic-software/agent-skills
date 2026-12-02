@@ -74,12 +74,12 @@ or `TZ=<zone> date`; you have no clock.
   attention*), ask with AskUserQuestion, and continue on the answer. This covers a decision
   mid-item, an "ask first" row reached in the queue, a parked row whose question is in its queue
   entry (a `Q:` mark, below), and the asks of *Decision authority*; the answer
-  authorizes only what it names. A question that arises inside a window is asked here, never posted
-  to the inbox. Write the answer into the queue entry before going on, so no later
+  authorizes only what it names. A question that arises inside a window is asked here and not also
+  posted to the inbox. Write the answer into the queue entry before going on, so no later
   session asks it again. Each question is asked once per run: a "no" or "not now" stands for the
   rest of the run and joins the handoff's standing exclusions. AskUserQuestion has no timeout, so
   near a window's end prefer parking (below) over a question that may still be pending when it
-  closes.
+  closes; that park follows the parking rule like any other.
 - **Outside every window, nothing waits on the user.** An item that needs a decision is **parked**:
   brought to resumable state (§2), its queue entry marked, and the user notified once. The question
   has one copy, and the mark says where it is, so a later reader never consults the preference:
@@ -89,32 +89,32 @@ or `TZ=<zone> date`; you have no clock.
   - `blocked on user — inbox: <id> — ask: "<the same>" — not agent: <the same>`: the inbox entry
     `<id>` is the only copy. The mark points at it and holds no question text.
 
-  A mark of either form that is missing the `ask:` or the `not agent:` field is not a park:
-  whichever session reads it decides the question, records the decision, and clears the mark (for
-  an `inbox:` mark, as the last bullet here says). The queue entry, or the inbox entry its mark
-  names, is the question's only copy (§4). Parking is an item boundary: go to §2 step 6. The next
+  A `Q:` mark that is missing the `ask:` or the `not agent:` field is not a park: whichever
+  session reads it decides the question, records the decision, and clears the mark. An `inbox:`
+  mark is different (last bullet here). The queue entry, or the inbox entry its mark names, is the
+  question's only copy (§4). Parking is an item boundary: go to §2 step 6. The next
   session takes the next item that is not blocked on the user.
-- **Where the question goes is chosen once, at parking.** It goes to the inbox only when a `mine`
-  reply of this session said `inbox: 'on'` and `parked: 'inbox'`; if you no longer hold a reply,
-  call `mine` with your directory again (loading the inbox tools if they are deferred). In every
-  other case it stays in the queue entry, as the `Q:` mark: the inbox off, no inbox tool,
-  `parked: 'queue'`, a reply with no `parked` field, or a `post` that is refused and cannot be
-  corrected. To park in the inbox, in this order:
-  1. Bring the item to resumable state.
-  2. Call `mine`. If it lists, in its own lists or under `elsewhere`, an open `question` entry with
-     this item whose body asks this same question, use that entry's id and post nothing: a session
-     that stopped between posting and marking leaves one.
-  3. Otherwise `post` a `question` entry whose `item` is the queue item's id, with a one-line
+- **Where the question goes is chosen once, at parking.** Bring the item to resumable state, then,
+  when the inbox tools are listed (loading them if they are deferred), call `mine` with your
+  directory. The reply of that call decides, not an earlier one: the question goes to the inbox
+  only when it said `inbox: 'on'` and `parked: 'inbox'`. In every other case it stays in the queue
+  entry, as the `Q:` mark: the inbox off, no inbox tool, `parked: 'queue'`, a reply with no
+  `parked` field, or a `post` that is refused and cannot be corrected. To park in the inbox, in
+  this order after that call:
+  1. If the reply lists, in its own lists or under `elsewhere`, a `question` entry, open or
+     answered, with this item, whose body asks this same question and whose id no queue entry
+     names, use that entry's id and post nothing: a session that stopped between posting and
+     marking leaves one, and the user may have answered it since.
+  2. Otherwise `post` a `question` entry whose `item` is the queue item's id, with a one-line
      title, a body holding the question in full and everything the user needs to answer it without
      visiting a session, and a `ref` to the pull request or the queue.
-  4. Write the `inbox:` mark, then notify the user once.
-- **An `inbox:` mark that is not a park** (it lacks a field) is decided by the session that reads
-  it, like any other. Replace the mark with `decided by agent — inbox: <id> — <the decision>`, only
-  if the mark is still there when you write. Only when your own write was the one applied, post a
-  `decision` entry with the item, whose title says the question needs no answer and whose `ref` is
-  the question entry's id. No tool lets a work session close an open entry, so the question stays
-  open at the front desk; if the user answers it anyway, §2's *Answers from the inbox* takes it up.
-  A well-formed `inbox:` mark is never decided by a session.
+  3. Write the `inbox:` mark.
+  4. Notify the user once, unless the reused entry is already answered; in that case take the
+     answer up at once, as §2's *Answers from the inbox* row a says.
+- **No session decides a question whose copy is in the inbox.** A session cannot close an open
+  entry, so the user could still answer it against the decision. An `inbox:` mark that lacks a
+  field is read like any other `inbox:` mark (§2, *Answers from the inbox*): it waits for the
+  user, and the final report names it as a park without its justification (§5).
 
 Confirm the resolved parameters back to the user in one or two lines, windows included, then run
 `${CLAUDE_SKILL_DIR}/../powerup/powerup-mark resolved` and start. Until that line is recorded the
@@ -149,36 +149,33 @@ setup questions above are asked freely; from then on the windows gate every ques
 6. **Check usage again** (§3). Under the threshold: hand off (§4). At or over: stop (§5).
 
 **Answers from the inbox** (step 1). Handle each inbox entry id that a queue entry names, and no
-other. The queue names an id on one of three lines: the park mark `blocked on
-user — inbox: <id> — …` (§1d); `answered — inbox: <id> — <the answer>`, written over the mark when
-an answer comes back; and `decided by agent — inbox: <id> — <the decision>`, written over a mark
-that was not a park (§1d). What to do follows from the line and from how `mine` lists the entry, in
-its own lists or under `elsewhere`:
+other. The queue names an id on one of two lines: the park mark `blocked on user — inbox: <id> — …`
+(§1d), with or without its authority fields, and `answered — inbox: <id> — <the answer>`, written
+over the mark when an answer comes back. What to do follows from the line and from how `mine`
+lists the entry, in its own lists or under `elsewhere`:
 
 | | The line naming the id | `mine` lists the entry | Do |
 |---|---|---|---|
 | a | the park mark | answered | Write the `answered` line over the mark, only if the mark is still there; then acknowledge. |
-| b | an `answered` line | answered | Acknowledge, and nothing else: an earlier session stopped before it could, or another slot's write won. |
-| c | a `decided by agent` line | answered | The user's answer stands over the agent's decision. In one queue write, and only if the `decided` line is still there, put the `answered` line over it and add a follow-up item at the item's rank that carries the answer; then acknowledge. |
-| d | the park mark | open | Nothing. The item stays blocked. The question is not asked in a session and not re-tested against *Decision authority*, inside a window or outside one: the inbox is where it is answered. |
-| e | the park mark | not listed, or the inbox off or failing | Nothing. The item stays blocked, and the final report names it with the id. |
+| b | an `answered` line | answered | Acknowledge, and record a "no" or "not now" among the standing exclusions again. Nothing else: an earlier session stopped before it could, or another slot's write won. |
+| c | the park mark | open | Nothing. The item stays blocked. The question is not asked in a session and not re-tested against *Decision authority*, inside a window or outside one: the inbox is where it is answered. The final report names a mark that lacks an authority field (§5). |
+| d | the park mark | not listed, or the inbox off or failing | Nothing. The item stays blocked, and the final report names it with the id (§5). |
 
-- **Acknowledge** with `mine`'s `ack`, passing the entry's `item`, and `take: true` when the entry
-  is listed under `elsewhere`. An acknowledgement refused because the entry is done means another
-  session took it; that is not an error.
+- **Acknowledge only when the queue carries the answer.** Read the queue entry back after your
+  own write attempt, and acknowledge only if it carries the `answered` line for that id, yours or
+  another session's. Use `mine`'s `ack`, passing the entry's `item`, and `take: true` when the
+  entry is listed under `elsewhere`. An acknowledgement refused because the entry is done means
+  another session took it; that is not an error.
 - **The answer** is treated as one given inside a window (§1d): it authorizes only what it names,
   and a "no" or "not now" joins the standing exclusions. One that does not decide the question is
   still written and acknowledged, and the item is parked again with a new entry whose `ref` is the
   old id.
 - **A line that names an id stays on its queue entry**, through a tick, a status or a split, until
-  that inbox entry has been acknowledged. Write the queue before acknowledging, never after: an
-  `answered` line then always means the answer is already recorded in the queue, which is what
-  row b relies on.
-- **Row c's follow-up is always a new item**, whatever state the original is in (not started,
-  being worked, or done): the queue cannot show that another slot is working it.
-- **An entry whose id the queue names nowhere is not this run's.** Leave it alone, whatever its
-  item. Any other combination (an `answered` line whose entry is no longer listed, a `decided by
-  agent` line whose entry is open or not listed) needs nothing done.
+  that inbox entry has been acknowledged. An `answered` line then always means the answer is
+  already recorded in the queue, which is what row b relies on.
+- **An entry whose id the queue names nowhere is not taken up here**, whatever its item; only
+  §1d's parking step 1 picks such an entry up. An `answered` line whose entry is no longer listed
+  needs nothing done.
 
 **Items too large for a session.** If an item clearly spans several phases (design, then slices), a
 *phase boundary* counts as an item boundary. Finish the phase, leave everything durable (committed,
@@ -248,7 +245,8 @@ The final report covers:
 - **Done this run:** items with PR or merge links.
 - **Left in flight:** state and exact resume point.
 - **Skipped or needs you:** parked or "ask first" items, blocked items with reasons, and any open PRs
-  awaiting merge.
+  awaiting merge. Name each item parked in the inbox with its entry id, and say which marks lack
+  an authority field and which name an entry the inbox does not list.
 - **Usage:** weekly usage at start and at stop.
 - **Resume line:** a ready-to-paste `/queue-run …` prompt, with the threshold left as a blank for the
   user to fill in, since it will differ next time.

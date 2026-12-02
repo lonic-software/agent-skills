@@ -403,7 +403,8 @@ test("a work session's mine reply says where its project's parked questions go, 
     ["the project's block over the top level", () => 'parked: queue\n\ngithub.com/acme/widgets:\n  parked: inbox\n', 'inbox'],
     [
       "the project's block, beside blocks for the checkout's directory and for another project",
-      main => `parked: inbox\n\ngithub.com/acme/widgets:\n  parked: queue\n\n${main}:\n  parked: inbox\n\ngithub.com/acme/gadgets:\n  parked: inbox\n`,
+      // The other blocks come first, so taking the first block in the file is told apart too.
+      main => `parked: inbox\n\ngithub.com/acme/gadgets:\n  parked: inbox\n\n${main}:\n  parked: inbox\n\ngithub.com/acme/widgets:\n  parked: queue\n`,
       'queue',
     ],
   ]

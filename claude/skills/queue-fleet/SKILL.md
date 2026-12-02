@@ -159,7 +159,7 @@ session (SendMessage, naming the slot) and notify the user.
   An answer found in the inbox (queue-run §2, *Answers from the inbox*) is written back to the
   queue doc read-apply-retry and then acknowledged, with `take` when the entry was posted from
   another slot's checkout. It needs no `ask:` claim: the item's own claim already lets one slot
-  start it.
+  start it. A declined one goes into the exclusions with `fleet exclude <item>` like any other.
   The windows are `run.json`'s, in the form `powerup-mark` reads. When the user tells any worker
   when they are available, that worker records it at once with `fleet window set "<rules>"` (or
   `fleet window clear`); it holds for every slot, since it is the same user.

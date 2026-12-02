@@ -126,8 +126,9 @@ cache writes, dominate a session (`rationale.md`). So:
   (`post`, `answer`, `mine`, `wait`) are listed, loading them if they are deferred, call `mine` with
   your directory once at the session's start. A reply of `inbox: 'off'`, or no such tool, means the
   inbox is off and the rest of this paragraph does not apply. With it on, read the answers `mine`
-  lists for your checkout and acknowledge those for your item; under a queue run, the answer to a
-  parked question is instead written into the queue and acknowledged as queue-run §2 step 1 says.
+  lists for your checkout and acknowledge those for your item. Under a queue run that sentence does
+  not apply: acknowledge an answer only as queue-run §2 step 1 says, after it is written into the
+  queue, and leave alone an answered entry no queue line names.
   Before a `handoff`, post what the
   user has not read and needs to, as one `report` entry: the reply to their last message and what
   your closing message would have told them. When there is nothing for them to read, as in most of an
