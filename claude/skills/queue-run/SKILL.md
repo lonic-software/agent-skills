@@ -164,9 +164,8 @@ lists the entry, in its own lists or under `elsewhere`:
   entry is listed under `elsewhere`. An acknowledgement refused because the entry is done means
   another session took it; that is not an error.
 - **The answer is handled as §1d handles one given in a window.** The `answered` line is §1d's
-  write of the answer into the queue entry. Step 1 does nothing more with it: the item no longer
-  waits on the inbox, and the session that next reaches it reads the answer on the line and
-  applies §1d to it.
+  write of the answer into the queue entry. Rows a and b are all step 1 does with it; the item no
+  longer waits on the inbox, and the session that next reaches it reads the answer on the line.
 - **A line that names an id stays on its queue entry**, through a tick, a status or a split, until
   that inbox entry has been acknowledged. An `answered` line whose entry is still listed answered
   means the acknowledgement, and perhaps the exclusion, are missing, which is what row b relies on.
