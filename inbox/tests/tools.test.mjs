@@ -371,6 +371,7 @@ test('an answer is acknowledged only by who it is for: its checkout, or a take; 
 
   const taken = await s.tools('mine', { cwd: slot, ack: id, take: true })
   assert.equal(taken.acknowledged, id)
+  assert.equal(taken.parked, 'inbox', 'a reply that acknowledges still carries parked')
   assert.deepEqual(taken.elsewhere.answered, [])
   assert.equal(parseEntry(bytes(s.done(id))).entry.status, 'done')
   assert.equal(existsSync(s.entry(id)), false)

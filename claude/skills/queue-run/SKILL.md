@@ -101,16 +101,13 @@ or `TZ=<zone> date`; you have no clock.
   entry, as the `Q:` mark: the inbox off, no inbox tool, `parked: 'queue'`, a reply with no
   `parked` field, or a `post` that is refused and cannot be corrected. To park in the inbox, in
   this order after that call:
-  1. If the reply lists, in its own lists or under `elsewhere`, a `question` entry, open or
-     answered, with this item, whose body asks this same question and whose id no queue entry
-     names, use that entry's id and post nothing: a session that stopped between posting and
-     marking leaves one, and the user may have answered it since.
-  2. Otherwise `post` a `question` entry whose `item` is the queue item's id, with a one-line
-     title, a body holding the question in full and everything the user needs to answer it without
-     visiting a session, and a `ref` to the pull request or the queue.
-  3. Write the `inbox:` mark.
-  4. Notify the user once, unless the reused entry is already answered; in that case take the
-     answer up at once, as §2's *Answers from the inbox* row a says.
+  1. `post` a `question` entry whose `item` is the queue item's id, with a one-line title, a body
+     holding the question in full and everything the user needs to answer it without visiting a
+     session, and a `ref` to the pull request or the queue. An earlier question about this
+     item that no queue entry names (a session that stopped between posting and marking leaves
+     one) is not reused: post a new entry.
+  2. Write the `inbox:` mark.
+  3. Notify the user once.
 - **No session decides a question whose copy is in the inbox.** A session cannot close an open
   entry, so the user could still answer it against the decision. An `inbox:` mark that lacks a
   field is read like any other `inbox:` mark (§2, *Answers from the inbox*): it waits for the
@@ -156,8 +153,8 @@ lists the entry, in its own lists or under `elsewhere`:
 
 | | The line naming the id | `mine` lists the entry | Do |
 |---|---|---|---|
-| a | the park mark | answered | Write the `answered` line over the mark, only if the mark is still there; then acknowledge. |
-| b | an `answered` line | answered | Acknowledge, and record a "no" or "not now" among the standing exclusions again. Nothing else: an earlier session stopped before it could, or another slot's write won. |
+| a | the park mark | answered | Write the `answered` line over the mark, only if the mark is still there. Record an answer that declined or put off the item among the standing exclusions, then acknowledge. |
+| b | an `answered` line | answered | Record an answer that declined or put off the item among the standing exclusions again, then acknowledge. Nothing else: an earlier session stopped before it could, or another slot's write won. |
 | c | the park mark | open | Nothing. The item stays blocked. The question is not asked in a session and not re-tested against *Decision authority*, inside a window or outside one: the inbox is where it is answered. The final report names a mark that lacks an authority field (§5). |
 | d | the park mark | not listed, or the inbox off or failing | Nothing. The item stays blocked, and the final report names it with the id (§5). |
 
@@ -166,16 +163,19 @@ lists the entry, in its own lists or under `elsewhere`:
   another session's. Use `mine`'s `ack`, passing the entry's `item`, and `take: true` when the
   entry is listed under `elsewhere`. An acknowledgement refused because the entry is done means
   another session took it; that is not an error.
-- **The answer** is treated as one given inside a window (§1d): it authorizes only what it names,
-  and a "no" or "not now" joins the standing exclusions. One that does not decide the question is
-  still written and acknowledged, and the item is parked again with a new entry whose `ref` is the
-  old id.
+- **Step 1 does nothing more with an answer.** The `answered` line leaves the item unblocked, and
+  the session that next takes the item reads the line and acts on it.
+- **The answer** authorizes only what it names. It is free text, so a negative can be the decision
+  itself ("No, keep the flag"): an answer that decides the question is the decision, and the item
+  goes on by it. Only an answer that declines or puts off having the item worked joins the
+  standing exclusions. One that does not decide the question leaves it open, and the session
+  working the item handles it as any new one (§1d): asked in the session inside a window, parked
+  otherwise, and a new inbox entry carries the old id as its `ref`.
 - **A line that names an id stays on its queue entry**, through a tick, a status or a split, until
-  that inbox entry has been acknowledged. An `answered` line then always means the answer is
-  already recorded in the queue, which is what row b relies on.
-- **An entry whose id the queue names nowhere is not taken up here**, whatever its item; only
-  §1d's parking step 1 picks such an entry up. An `answered` line whose entry is no longer listed
-  needs nothing done.
+  that inbox entry has been acknowledged. An `answered` line whose entry is still listed answered
+  means only the acknowledgement is missing, which is what row b relies on.
+- **An entry whose id the queue names nowhere is not taken up**, whatever its item. An `answered`
+  line whose entry is no longer listed needs nothing done.
 
 **Items too large for a session.** If an item clearly spans several phases (design, then slices), a
 *phase boundary* counts as an item boundary. Finish the phase, leave everything durable (committed,
