@@ -52,6 +52,8 @@ export function isDeskKind(kind: unknown): kind is DeskKind
 export function addresses(target: { project: string; dir: string }, who: { project?: unknown; dir?: unknown }): boolean
 /** A question or an owed action needs the user; the other kinds inform them. */
 export function needsUser(kind: string): boolean
+/** The sentence a front desk's mod passes on in place of the nudge for an open entry that needs the user; the id is its only variable part. */
+export function speakUp(id: string): string
 export function isAnswerHeading(line: string): boolean
 export function hasAnswerHeading(text: string): boolean
 /** Text that can be a frontmatter value: no line break and no control character but a tab. */

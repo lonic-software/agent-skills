@@ -3,7 +3,7 @@
 
 import { DESK_KINDS, KINDS, addresses, configDir, createStore, ensureStore, frontDeskView, isAbsolute, isDeskKind, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, sentPrompt, statusPairs, workSessions, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.6.0' }
+export const SERVER = { name: 'inbox', version: '0.7.0' }
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
@@ -72,7 +72,7 @@ export const TOOLS = [
   },
   {
     name: 'wait',
-    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. A change may name an entry \`mine\` no longer lists: a request or a message another session has answered (\`answered\`), or an entry that was closed (\`done\`). Nothing else starts a turn for an entry, but for a request or a message in the work session it is addressed to, where Claude Code's mod runs: a front desk left unwatched calls this in a loop.`,
+    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. A change may name an entry \`mine\` no longer lists: a request or a message another session has answered (\`answered\`), or an entry that was closed (\`done\`). Where Claude Code's mod runs, a front desk is given a turn, or is told inside the turn it is in, when a question or an owed action is posted while it runs, and so is a work session when a request or a message is addressed to it. Nothing else starts a turn for an entry: a front desk without the mod, and one that is to hear of the other kinds, calls this in a loop.`,
     inputSchema: {
       type: 'object',
       properties: {

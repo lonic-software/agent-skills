@@ -24,11 +24,11 @@ first in importance and that the panel comes last; the rest of the order is not 
     session as a `message`, a second kind of its own, whose body must be one whole prompt the user
     sent at the front desk. Designed in `docs/design/2026-12-02-desk-relay.md` and implemented in
     the same pull request.
-  - [ ] **1c. Speaking up.** When an entry arrives, the front desk tells the user without being
-    asked to watch (narrowed on 2026-12-02 to entries that need the user, see below). This was cut
-    from slice 2 (design memo `docs/design/2026-12-01-inbox.md`, version 8) because the design did
-    not say who owns the mod's memory when a session ends, clears, resumes or reloads. Not
-    designed.
+  - [x] **1c. Speaking up.** When a session posts a question or an owed action while a front desk
+    is running, the front desk tells the user without being asked to watch (narrowed on 2026-12-02
+    to entries that need the user, see below). The front desk's mod keeps no record of what it
+    told: it asks the store each time. Designed in `docs/design/2026-12-02-speak-up.md` and
+    implemented in the same pull request.
   - [ ] **1d. Managing sessions.** Starting a session in a known project and resuming one that
     stopped (the store already lists each project's checkouts). Not designed.
   - [ ] **1e. A session says where it stopped.** A session that finishes or stops to wait for the
@@ -57,30 +57,41 @@ first in importance and that the panel comes last; the rest of the order is not 
   for a refused tracker write, a merge or deploy left to them) is posted as an `owed` entry when it
   arises. Today it appears only inside the final report. Needs item 4's no-duplicates rule. Also
   here: `answer` should refuse text on a `report`.
-- [ ] **7. What an answer means (part 3e).** Whether a "no" that decides differs from "not now"; a
+- [ ] **7. An answer is checked against what the user sent.** `answer` commits whatever text a
+  front desk passes as the user's answer and compares it with nothing. Since part 1c a front desk
+  takes turns nobody at the terminal started, each beginning with entries that sessions wrote, so
+  the check is placed here and not at the end (deferred from part 1c, design memo
+  `docs/design/2026-12-02-speak-up.md`, C7). The front desk already records the prompts the user
+  sent, for messages.
+- [ ] **8. What an answer means (part 3e).** Whether a "no" that decides differs from "not now"; a
   lasting line in the queue for "the user put this off", so a restarted run does not ask again; how
   an unclear or partial answer is followed up.
-- [ ] **8. Answers nobody collects.** A session checks the inbox when it starts work on an item, so
+- [ ] **9. Answers nobody collects.** A session checks the inbox when it starts work on an item, so
   an answer to a session that has ended is acted on. The front desk can retire an answered entry
   that no session will ever collect.
-- [ ] **9. Reaching the user on their phone.** A new entry that needs the user sends a notification
+- [ ] **10. Reaching the user on their phone.** A new entry that needs the user sends a notification
   the way queue-run does (`PushNotification`, queue-run "Getting the user's attention").
-- [ ] **10. The default store is outside the configuration directory.** A front desk opened in
+- [ ] **11. The default store is outside the configuration directory.** A front desk opened in
   `<config>/lonic/inbox` gets Claude Code's warning that edits inside the configuration directory
   always ask. Harmless, since the front desk edits no files, but every user sees it.
-- [ ] **11. Reports posted more than once.** A repeated stop can post a duplicate report, and a
+- [ ] **12. Reports posted more than once.** A repeated stop can post a duplicate report, and a
   fleet posts one report per worker.
-- [ ] **12. A message has an age limit.** A reply to a message older than a bound is refused, so
+- [ ] **13. A message has an age limit.** A reply to a message older than a bound is refused, so
   that a message whose front desk went away is not taken by a session that looks much later
   (deferred from part 1b, design memo `docs/design/2026-12-02-desk-relay.md`, limits).
-- [ ] **13. A store's front desk notes follow the version.** `CLAUDE.md` and `AGENTS.md` in the
+- [ ] **14. A store's front desk notes follow the version.** `CLAUDE.md` and `AGENTS.md` in the
   store are written once, where missing, so a store made by an older version never tells its front
   desk about requests or messages. Found in the live run of part 1b.
-- [ ] **14. Left-over prompts files are swept away.** A front desk's `.typed` file can outlive its
+- [ ] **15. Left-over prompts files are swept away.** A front desk's `.typed` file can outlive its
   registry file (a session that died without an end, an end while the inbox was off). The server
   does not read it unless that session is resumed and registers again, and nothing removes it. A prompt's record could also take its session id when
   the prompt is sent, not when it is written, so that none lands under the session that follows.
-- [ ] **15. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+- [ ] **16. Speaking up without a nudge.** The front desk speaks only when the posting session's
+  line reaches it while it runs. An entry posted by a session without the mod, or while no front
+  desk was running, is found only by the count and `mine`. Speaking from the scan closes that, and
+  needs a record of what was told that has an owner across a session's end, clear, resume and
+  reload (deferred from part 1c, design memo `docs/design/2026-12-02-speak-up.md`, C5).
+- [ ] **17. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
   desk conversation. Last, after everything above.
 
 ## Decided against
