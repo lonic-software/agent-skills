@@ -1110,6 +1110,17 @@ test("the front desk's mine lists each known project with the checkouts that are
   rmSync(slot, { recursive: true })
   assert.deepEqual(await listed(), [{ key: s.work, checkouts: [s.work] }, { key: WIDGETS, checkouts: [main] }].sort(byKey))
 
+  // A link that leads to the store is the store. And a line that cannot be looked at at all (a
+  // name too long for the file system, which fails with something other than "not there") is
+  // not offered, and takes nothing else of the reply with it.
+  const toStore = join(s.home, 'to-store')
+  symlinkSync(s.store, toStore)
+  appendFileSync(fileOf(WIDGETS), `- ${toStore}\n- /${'x'.repeat(5000)}\n`)
+  const whole = await s.tools('mine', { cwd: s.store })
+  assert.equal(whole.isError, false)
+  assert.equal(Array.isArray(whole.sessions), true)
+  assert.deepEqual(whole.projects.sort(byKey), [{ key: s.work, checkouts: [s.work] }, { key: WIDGETS, checkouts: [main] }].sort(byKey))
+
   // The key is the `key:` line's, whatever the file is called; a file without one is nobody's.
   writeFileSync(join(projects, 'renamed.md'), `---\nkey: github.com/acme/gadgets\n---\n\n- ${s.work}\n`)
   writeFileSync(join(projects, 'github.com-acme-keyless.md'), `# github.com/acme/keyless\n\n- ${s.work}\n`)

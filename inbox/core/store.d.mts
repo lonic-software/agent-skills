@@ -79,7 +79,7 @@ export interface KnownProject {
 /** One item per file of `projects/` that has a `key:` line. A listed checkout may be gone. */
 export function knownProjects(fs: ReadAccess, dir: string): Promise<KnownProject[]>
 /** What a listed checkout is now: the store's own directory, any other directory, or neither. */
-export function checkoutStanding(fs: ReadAccess, dir: string, checkout: string): Promise<'dir' | 'gone' | 'store'>
+export function checkoutStanding(fs: ReadAccess, dir: string, checkout: string): Promise<'dir' | 'gone' | 'store' | 'unresolved'>
 /** The known projects, each with those of its checkouts that are directories now and not the store's own. */
 export function startable(fs: ReadAccess, dir: string): Promise<KnownProject[]>
 /** How many characters of a session's id the front desk is shown. */

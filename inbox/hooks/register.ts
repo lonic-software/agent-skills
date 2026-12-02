@@ -359,6 +359,7 @@ async function startRefusal($: EngineInterface, to: unknown, to_dir: unknown): P
   if (!files.some(project => project.checkouts.includes(to_dir))) return `${JSON.stringify(to_dir)} is not a checkout the inbox lists for ${JSON.stringify(to)}: take \`to_dir\` from \`projects\` in \`mine\`, spelled as it is there`
   const standing = await checkoutStanding(fs, where.storeDir, to_dir)
   if (standing === 'store') return `${JSON.stringify(to_dir)} is the inbox store itself: a session there would be a second front desk`
+  if (standing === 'unresolved') return `where ${JSON.stringify(to_dir)} leads could not be read, so it cannot be told from the inbox store`
   if (standing !== 'dir') return `${JSON.stringify(to_dir)} is listed for ${JSON.stringify(to)} and is not a directory now`
   return null
 }
@@ -385,7 +386,8 @@ async function offerStart($: EngineInterface) {
       },
       isDeferred: false,
     })
-    // The hooks guard one name. A tool under any other would have no check and no body.
+    // The hooks guard one name. A tool under any other has no hook to answer it, and the engine
+    // fails a call no hook answers; taking it off the list is tidiness, and no test sees it.
     if (declared.tool !== START_TOOL) await declared.dispose()
   } catch {
     // no tool; the session is as it was
@@ -450,7 +452,7 @@ async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: st
 }
 
 export const register: Register = on => {
-  on('session.start', ($, e, next) => {
+  on('session.start', async ($, e, next) => {
     ticking?.cancel()
     ticking = $.clock.every(TICK_MS, () => {
       if (isTickScanning) return
@@ -461,10 +463,11 @@ export const register: Register = on => {
     })
     ended = undefined
     void look($, true)
-    // The tool can be declared only once the session is bound, which it is when `next` returns.
-    // The start does not wait for it.
-    const begun = Promise.resolve(next(e))
-    void begun.then(() => offerStart($)).catch(() => {})
+    // The engine awaits a process's first `session.start` so that a tool declared in it is on the
+    // list by the first turn, and a tool can be declared once the session is bound, which it is
+    // when `next` has returned. So the declaration is awaited here; it fails nothing.
+    const begun = await next(e)
+    await offerStart($)
     return begun
   })
 
@@ -547,6 +550,8 @@ export const register: Register = on => {
     try {
       if (next.origin.plugin !== MODEL.plugin || next.origin.tier !== MODEL.tier) return refuse('this call was not made by the front desk itself, and nobody would be asked to confirm it')
       if (typeof e.tool_use_id !== 'string' || e.tool_use_id === '') return refuse('this is not a call the user can be asked to confirm')
+      // Whatever this hook answered for the call before, only an ask made now counts for it.
+      asked.delete(e.tool_use_id)
       if (e.agentId !== undefined) return refuse('an agent of the front desk starts no session; the front desk itself calls `start`, when the user asked for it')
       const { to, to_dir } = (e.input ?? {}) as { to?: unknown; to_dir?: unknown }
       const refusal = await startRefusal($, to, to_dir)
@@ -554,7 +559,6 @@ export const register: Register = on => {
       const beneath = await next(e)
       if (beneath.decision !== 'ask' && beneath.decision !== 'allow') return refuse(`the session's permissions refuse this tool${typeof beneath.reason === 'string' && beneath.reason !== '' ? ` (${beneath.reason})` : ''}`)
       if (e.approver !== 'person') return refuse('nobody is here to confirm it: a start is confirmed by the user each time, at the front desk')
-      asked.delete(e.tool_use_id)
       asked.set(e.tool_use_id, { to: to as string, to_dir: to_dir as string })
       for (const id of asked.keys()) {
         if (asked.size <= ASKED_KEEP) break
@@ -577,7 +581,7 @@ export const register: Register = on => {
       const { tool_use_id, to, to_dir } = e as { tool_use_id?: unknown; to?: unknown; to_dir?: unknown }
       const confirmed = typeof tool_use_id === 'string' ? asked.get(tool_use_id) : undefined
       if (typeof tool_use_id === 'string') asked.delete(tool_use_id)
-      if (confirmed === undefined) return failed('the user was not asked to confirm this call')
+      if (confirmed === undefined) return failed('the inbox holds no confirmation by the user for this call. If they still want the session, call `start` again')
       if (confirmed.to !== to || confirmed.to_dir !== to_dir) return failed('this is not the project and checkout the user was asked about')
       const refusal = await startRefusal($, confirmed.to, confirmed.to_dir)
       if (refusal !== null) return failed(refusal)
@@ -603,7 +607,7 @@ export const register: Register = on => {
       const why = err instanceof Error ? err.message : String(err)
       return isLaunched ? { deny: `\`claude --bg\` could not be run, or did not return in time, so whether a session started is not known: ${quoted(why)}. Tell the user, and that \`claude agents\` lists the sessions that run.` } : failed('the inbox could not check this call')
     }
-  }).catch(() => failed('the inbox failed while it served this call; `claude agents` lists the sessions that run'))
+  }).catch(() => ({ deny: 'The inbox failed while it served this call, so whether a session started is not known. Tell the user, and that `claude agents` lists the sessions that run.' }))
 
   for (const tool of TOOLS) {
     on('tool.call', { tool: new RegExp(`^${toolName(tool)}$`) }, async ($, e, next) => {

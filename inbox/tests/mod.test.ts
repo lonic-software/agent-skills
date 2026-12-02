@@ -80,7 +80,7 @@ function world(on: On, options: Options) {
     /** How many times the store's entries were listed: once per scan that got that far. */
     listings: 0,
     /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, the next write, or every listing of the entries. */
-    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void> },
+    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void>; register?: Promise<void> },
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
     /** A file that is there and cannot be read. */
@@ -99,8 +99,6 @@ function world(on: On, options: Options) {
     status: undefined as string | undefined,
     /** Every tool the mod declared, as it declared it. */
     tools: [] as { name: string; description: string; inputSchema?: unknown; isDeferred?: unknown }[],
-    /** The name the engine answers a declared tool with. */
-    declaredAs: 'mcp__inbox__start',
     /** Every program the mod ran: its argument vector and what was passed beside it. */
     runs: [] as { argv: readonly string[]; init: unknown }[],
     /** What a program the mod runs answers. */
@@ -235,10 +233,13 @@ function world(on: On, options: Options) {
     w.status = e.text
     return { value: undefined }
   })
-  on('tool.register', ($, e) => {
+  on('tool.register', async ($, e) => {
     called('tool.register')
+    if (w.held.register !== undefined) await w.held.register
     w.tools.push(e)
-    return { value: { tool: w.declaredAs } } as never
+    // The kit takes plain data only, and the engine raises no event for a `dispose()`: so that
+    // the mod takes a tool off again when it comes back under another name is not seen here.
+    return { value: { tool: 'mcp__inbox__start' } } as never
   })
   on('process.run', ($, e) => {
     w.runs.push({ argv: e.argv, init: e.init })
@@ -1368,7 +1369,7 @@ const START = 'mcp__inbox__start'
 const SLOT = '/work/widgets-slot-2'
 const ASK = { decision: 'ask', reason: `Start a new Claude Code session in ${SLOT}, a checkout of ${PROJECT}? It starts with no instruction.`, plugin: 'inbox' }
 const refused = (why: string) => `No session was started: ${why}.`
-const NOT_ASKED = refused('the user was not asked to confirm this call')
+const NOT_ASKED = 'No session was started: the inbox holds no confirmation by the user for this call. If they still want the session, call `start` again.'
 const UNCHECKED = refused('the inbox could not check this call')
 const NOT_A_DIR = refused(`"/work/gone" is listed for "${PROJECT}" and is not a directory now`)
 const OFF = refused('the inbox is off, so no session is started from here')
@@ -1480,6 +1481,18 @@ test('a start is asked about with an ask of the mod’s own, whatever the verdic
   expect(w.runs).toEqual([{ argv: ['claude', '--bg'], init: { cwd: SLOT } }])
 })
 
+// The store's own directory is told by where a path lands, never by its spelling.
+test('a listed checkout that leads to the store, or whose end cannot be read, is refused', async ($, on) => {
+  const real = (path: string) => (path === '/work/to-store' ? '/store' : path === '/work/unread' ? undefined : path)
+  const w = world(on, { cwd: '/store', id: 'fd-46', real: real as (path: string) => string })
+  known(w)
+  for (const dir of ['/work/to-store', '/work/unread']) w.mkdir(dir)
+  w.file('/store/projects/widgets.md', `${w.files.get('/store/projects/widgets.md')}- /work/to-store\n- /work/unread\n`)
+  expect(await check($, { to: PROJECT, to_dir: SLOT })).toEqual(ASK)
+  expect(await check($, { to: PROJECT, to_dir: '/work/to-store' })).toEqual({ decision: 'deny', reason: refused('"/work/to-store" is the inbox store itself: a session there would be a second front desk') })
+  expect(await check($, { to: PROJECT, to_dir: '/work/unread' })).toEqual({ decision: 'deny', reason: refused('where "/work/unread" leads could not be read, so it cannot be told from the inbox store') })
+})
+
 // C10(b). Wrong implementations: launching without the lookup, keeping the call after its launch,
 // launching what the event names and not what was asked about, and trusting the check made before
 // the person answered.
@@ -1508,6 +1521,12 @@ test('the launch runs once, only for a call the mod asked about, with the projec
   expect(await run($, 'moved')).toEqual({ deny: NOT_ASKED })
   await ask('renamed', { to: GADGETS, to_dir: '/work/gadgets' })
   expect(await run($, 'renamed', { to: PROJECT, to_dir: '/work/gadgets' })).toEqual({ deny: refused('this is not the project and checkout the user was asked about') })
+  expect(w.runs.length).toBe(1)
+
+  // A call the hook asked about and then, checked again, refused: its last word was a refusal.
+  await ask('rechecked')
+  expect((await check($, { to: PROJECT, to_dir: SLOT }, { tool_use_id: 'rechecked', approver: 'host' })).decision).toBe('deny')
+  expect(await run($, 'rechecked')).toEqual({ deny: NOT_ASKED })
   expect(w.runs.length).toBe(1)
 
   // Between the ask and the yes: the checkout was removed, the inbox was turned off, a call into
@@ -1620,8 +1639,17 @@ test('the tool is declared at a front desk, with its rules beside it, and a sess
     expect({ rule, has: description.includes(rule) }).toEqual({ rule, has: true })
   }
 
-  // A second start in the same process declares it again.
-  await start($, '/store')
+
+  // A second start in the same process declares it again. The start waits for the declaration:
+  // the engine awaits a process's first start so that the tool is listed by the first turn.
+  let declare = () => {}
+  w.held.register = new Promise<void>(resolve => (declare = resolve))
+  const second = $.session.start({ cwd: '/store' } as never)
+  expect(await returns(second)).toBe(false)
+  expect(w.tools.length).toBe(1)
+  declare()
+  w.held.register = undefined
+  await after(second)
   expect(w.tools.length).toBe(2)
   // The inbox off, and a session whose directory cannot be had: no tool.
   w.file(PREFS, 'inbox: off\n')

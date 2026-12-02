@@ -11,7 +11,7 @@
 // the state it starts from, writes a temporary file and renames it into place.
 
 import { DESK_KINDS, ID_RE, KINDS, addresses, hasAnswerHeading, isDeskKind, isOneLine, needsUser, parseEntry, serializeEntry, trimBlankLines } from './entry.mjs'
-import { basename, join, projectSlug, realDir } from './project.mjs'
+import { basename, join, projectSlug } from './project.mjs'
 
 export const STALE_LOCK_MS = 30_000
 const LOCK_TRIES = 20
@@ -241,20 +241,41 @@ export async function knownProjects(fs, dir) {
 
 /**
  * What a listed checkout is now, for a start: `store` when it is the store's own directory (a
- * session there would be a second front desk), `dir` when it is any other directory, else `gone`.
- * @returns {Promise<'dir' | 'gone' | 'store'>}
+ * session there would be a second front desk), `dir` when it is any other directory, `unresolved`
+ * when it is a directory and where it lands cannot be had, else `gone`. A directory that cannot be
+ * resolved is not compared as spelled: it may be a link to the store.
+ * @returns {Promise<'dir' | 'gone' | 'store' | 'unresolved'>}
  */
 export async function checkoutStanding(fs, dir, checkout) {
   if ((await fs.stat(checkout))?.kind !== 'dir') return 'gone'
-  return (await realDir(fs, checkout)) === dir ? 'store' : 'dir'
+  if (typeof fs.realpath !== 'function') return 'unresolved'
+  const real = await fs.realpath(checkout)
+  if (real === null) return 'unresolved'
+  return real === dir ? 'store' : 'dir'
 }
 
-/** The known projects with those of their checkouts a session can be started in now. */
+/**
+ * The known projects with those of their checkouts a session can be started in now. It fails
+ * nothing: a checkout that cannot be looked at is not offered, and a `projects` directory that
+ * cannot be listed offers none, so the reply this is part of still carries the rest.
+ */
 export async function startable(fs, dir) {
   const projects = []
-  for (const { key, checkouts } of await knownProjects(fs, dir)) {
+  let known = []
+  try {
+    known = await knownProjects(fs, dir)
+  } catch {
+    return projects
+  }
+  for (const { key, checkouts } of known) {
     const there = []
-    for (const checkout of checkouts) if ((await checkoutStanding(fs, dir, checkout)) === 'dir') there.push(checkout)
+    for (const checkout of checkouts) {
+      try {
+        if ((await checkoutStanding(fs, dir, checkout)) === 'dir') there.push(checkout)
+      } catch {
+        // not offered
+      }
+    }
     projects.push({ key, checkouts: there })
   }
   return projects
