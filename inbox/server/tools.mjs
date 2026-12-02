@@ -1,9 +1,9 @@
 // The four inbox tools, over the core library. Nothing here touches stdio or node:fs, so the
 // tests call the tools with a file layer and a clock of their own.
 
-import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
+import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, parkedFor, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.2.0' }
+export const SERVER = { name: 'inbox', version: '0.3.0' }
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
@@ -51,14 +51,14 @@ export const TOOLS = [
   {
     name: 'mine',
     description:
-      "Lists the inbox entries that concern you. For a work session: the answered and still-open entries posted from your checkout, and apart from them your project's entries from other checkouts. For the front desk: every open entry by project, how many answers wait for their session, and files that could not be read. Once you have acted on an answer, acknowledge it by passing its id as `ack`.",
+      "Lists the inbox entries that concern you. For a work session: the answered and still-open entries posted from your checkout, and apart from them your project's entries from other checkouts; `parked` says where this project's parked questions are kept, \"inbox\" or \"queue\". For the front desk: every open entry by project, how many answers wait for their session, and files that could not be read. Once you have acted on an answer, acknowledge it by passing its id as `ack`.",
     inputSchema: {
       type: 'object',
       properties: {
         cwd,
         ack: { type: 'string', description: 'The id of one answered entry to acknowledge. It is then done.' },
         item: { type: 'string', description: 'The item you are working on. Required to acknowledge an entry that was posted with an item.' },
-        take: { type: 'boolean', description: "Acknowledge an entry posted from another checkout of your project. Only for an answer whose own session is gone." },
+        take: { type: 'boolean', description: "Acknowledge an entry posted from another checkout of your project: an answer whose own session is gone, or the answer to a queue run's parked question that you take up from another checkout." },
       },
       required: ['cwd'],
     },
@@ -120,7 +120,7 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
       return reply({ inbox: 'on', id, status, text: answer })
     },
 
-    async mine({ args, who, store, storeDir }) {
+    async mine({ args, who, store, storeDir, prefs }) {
       if (who.role === 'front-desk') {
         if (args.ack !== undefined) return refuse('the front desk does not acknowledge answers: the session an answer is for does. Nothing changed')
         return reply({ inbox: 'on', role: who.role, ...frontDeskView(await scan(fs, storeDir)) })
@@ -131,7 +131,7 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
         if (acked.refused) return refuse(acked.refused)
         acknowledged = acked.entry.id
       }
-      return reply({ inbox: 'on', ...who, ...(acknowledged ? { acknowledged } : {}), ...workView(await scan(fs, storeDir), who) })
+      return reply({ inbox: 'on', ...who, parked: parkedFor(prefs, who.project), ...(acknowledged ? { acknowledged } : {}), ...workView(await scan(fs, storeDir), who) })
     },
 
     async wait({ args, who, storeDir, signal }) {
@@ -172,7 +172,7 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
         const at = await realDir(fs, args.cwd)
         // The front desk is the store directory itself. A directory below it is a work session.
         const who = at === storeDir ? { role: 'front-desk' } : { role: 'work', ...(await locate(fs, at)) }
-        const result = await handlers[name]({ args, who, store, storeDir, signal })
+        const result = await handlers[name]({ args, who, store, storeDir, prefs, signal })
         if (who.role === 'work' && !result.isError) await touch(store, who)
         return result
       } catch (err) {

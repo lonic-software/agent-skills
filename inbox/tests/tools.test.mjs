@@ -393,6 +393,41 @@ test('an answer is acknowledged only by who it is for: its checkout, or a take; 
   assert.equal((await s.tools('mine', { cwd: main, ack: plain, item: 'B' })).acknowledged, plain)
 })
 
+// Slice 3, part b. Wrong implementations: reporting the top-level value, reporting a constant, and
+// looking the project's block up by the checkout's directory.
+test("a work session's mine reply says where its project's parked questions go, and no other reply does", async () => {
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...args], { cwd })
+  const rows = [
+    ['no parked line', () => '', 'inbox'],
+    ['a top-level queue', () => 'parked: queue\n', 'queue'],
+    ["the project's block over the top level", () => 'parked: queue\n\ngithub.com/acme/widgets:\n  parked: inbox\n', 'inbox'],
+    [
+      "the project's block, beside blocks for the checkout's directory and for another project",
+      main => `parked: inbox\n\ngithub.com/acme/widgets:\n  parked: queue\n\n${main}:\n  parked: inbox\n\ngithub.com/acme/gadgets:\n  parked: inbox\n`,
+      'queue',
+    ],
+  ]
+  for (const [name, prefs, parked] of rows) {
+    const s = setup()
+    const main = join(s.home, 'main')
+    mkdirSync(main)
+    git(main, 'init', '-q')
+    git(main, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+    writeFileSync(join(s.home, '.claude', 'lonic', 'inbox.md'), `inbox: on\n${prefs(main)}`)
+    const mine = await s.tools('mine', { cwd: main })
+    // The project key is the remote, not the directory, so a lookup by either is told apart.
+    assert.deepEqual({ inbox: mine.inbox, project: mine.project, dir: mine.dir }, { inbox: 'on', project: 'github.com/acme/widgets', dir: main }, name)
+    assert.equal(mine.parked, parked, name)
+    const desk = await s.tools('mine', { cwd: s.store })
+    assert.equal(desk.role, 'front-desk', name)
+    assert.equal('parked' in desk, false, `${name}: the front desk's reply`)
+  }
+  const off = setup({ prefs: 'inbox: off\nparked: queue\n' })
+  const reply = await off.tools('mine', { cwd: off.work })
+  assert.equal(reply.inbox, 'off')
+  assert.equal('parked' in reply, false, 'the off reply')
+})
+
 test('first use writes the front desk notes, and a store reached through a link is still the front desk', async () => {
   const s = setup({ prefs: 'inbox: on\nstore: ~/desk\n' })
   const desk = join(s.home, 'desk')
