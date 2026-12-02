@@ -1,11 +1,12 @@
-export type Kind = 'question' | 'owed' | 'decision' | 'caveat' | 'report'
+export type Kind = 'question' | 'owed' | 'decision' | 'caveat' | 'report' | 'request'
 export type Status = 'open' | 'answered' | 'done'
 export interface Entry {
   id: string
   kind: Kind
   status: Status
+  /** The poster's project; for a request, the project it asks. */
   project: string
-  /** The poster's checkout. */
+  /** The poster's checkout; for a request, the checkout it asks, or '' for any of the project's. */
   dir: string
   item: string
   title: string
@@ -15,13 +16,16 @@ export interface Entry {
   /** Frontmatter lines the library does not understand, kept as written. */
   extra: string[]
   body: string
-  /** The text under `## Answer`. Only the user's words, whatever the status. */
+  /** The text under `## Answer`: the user's words, or for a request the asked session's report. */
   answer: string
 }
 export const KINDS: Kind[]
 export const STATUSES: Status[]
 export const KEYS: string[]
 export const ID_RE: RegExp
+export const REQUEST_TITLE: string
+/** Whether a request, or the target of one, is addressed to this session. */
+export function addresses(target: { project: string; dir: string }, who: { project?: unknown; dir?: unknown }): boolean
 /** A question or an owed action needs the user; the other kinds inform them. */
 export function needsUser(kind: string): boolean
 export function isAnswerHeading(line: string): boolean

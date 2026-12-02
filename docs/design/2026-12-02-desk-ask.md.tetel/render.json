@@ -1,0 +1,12 @@
+{
+  "document": "d23195b6de7aee4daa03144bce7a3b92874f01e17b79c812410b5b98d6cc2548",
+  "files": {
+    "claims.jsonl": "75e6704b200b949d9c7a6ab06e35714e0a59546dac36698ba74cfc773c727760",
+    "counters.json": "297392480207b429b4e6dd205ce54dd66c5f2fe9eeb8a47edf08f6c1917e2382",
+    "facts.jsonl": "bc00ab491f93a9a2e4a61c5afa1ff21ff641c312e67c64e0aa1d06413a35b775",
+    "identity.json": "c5510b68e087d0f1045ff49f27039889ecc8c552c2c1ebcb664204e7b24dd89b",
+    "pending.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "prose.jsonl": "da09d0bcb3a2c5d4c660df0a37c4023240b56b9fb0a6478c4ec5b47f5e050598"
+  },
+  "build": "tetel 0.1.0 build ceb2c4754830"
+}

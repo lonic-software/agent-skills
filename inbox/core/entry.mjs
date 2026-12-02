@@ -1,7 +1,9 @@
 // One entry: frontmatter of flat `key: value` lines, a body the posting agent writes, and a final
-// `## Answer` section that holds the user's words.
+// `## Answer` section that holds the user's words. A request is the one kind with the roles
+// swapped: the front desk posts it with no text of its own, and its `## Answer` section holds the
+// status report of the work session it asked.
 
-export const KINDS = ['question', 'owed', 'decision', 'caveat', 'report']
+export const KINDS = ['question', 'owed', 'decision', 'caveat', 'report', 'request']
 export const STATUSES = ['open', 'answered', 'done']
 export const KEYS = ['id', 'kind', 'status', 'project', 'dir', 'item', 'title', 'created', 'answered', 'ref']
 export const ID_RE = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{4}$/
@@ -9,6 +11,18 @@ export const ID_RE = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{4}$/
 /** A question or an owed action needs the user; the other kinds inform them. */
 export function needsUser(kind) {
   return kind === 'question' || kind === 'owed'
+}
+
+/** A request's title. The server sets it, and a request carries no other text of its poster's. */
+export const REQUEST_TITLE = 'The front desk asks for a status report.'
+
+/**
+ * Whether a request, or the target of one about to be posted, is addressed to this session: one of
+ * its project, and of its checkout when it names one. The front desk has neither, so it is never
+ * addressed.
+ */
+export function addresses(target, who) {
+  return target.project === who.project && (target.dir === '' || target.dir === who.dir)
 }
 
 /**

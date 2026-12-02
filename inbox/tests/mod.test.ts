@@ -415,13 +415,20 @@ test('the mod makes no store: nothing is written until the tools have made .sess
   expect(w.writes).toEqual(['/store/.sessions/work-16-2.json'])
 })
 
-// Clause 17. The counts separate the roles: a front desk here shows 2, a work session 3 or 1.
+// Clause 17, and the desk-ask memo's C6. The counts separate the roles, and requests count on the
+// side that has to act: a front desk here shows 3 (two open entries and one reply), where counting
+// every open entry gives 5 and leaving requests out 2; a work session in `dir` shows 2 (one answer
+// and one request for it), where its answered entries alone give 1 and with the reply 3.
 function counted(w: World, dir: string) {
   w.makeStore()
   w.entry('2026-12-01-17a0', 'question', 'open')
   w.entry('2026-12-01-17a1', 'report', 'open')
   for (const n of [0, 1, 2]) w.entry(`2026-12-01-17b${n}`, 'question', 'answered', '/store', '/store')
   w.entry('2026-12-01-17c0', 'question', 'answered', dir, dir)
+  w.entry('2026-12-01-17d0', 'request', 'open', '', dir)
+  w.entry('2026-12-01-17d1', 'request', 'open', '', '/store')
+  w.entry('2026-12-01-17d2', 'request', 'answered', dir, dir)
+  w.entry('2026-12-01-17d3', 'request', 'open', '/another/checkout', dir)
 }
 
 test('a session in a directory that was the store is a work session of the store named now', async ($, on) => {
@@ -431,7 +438,7 @@ test('a session in a directory that was the store is a work session of the store
   counted(w, '/old')
   await turn($)
   expect(w.registry('work-17a')).toEqual({ id: 'work-17a', role: 'work', project: '/old', dir: '/old' })
-  expect(w.status).toBe('inbox 1')
+  expect(w.status).toBe('inbox 2')
 })
 
 test('a store path through a link is the front desk', async ($, on) => {
@@ -440,7 +447,7 @@ test('a store path through a link is the front desk', async ($, on) => {
   counted(w, '/nowhere')
   await turn($)
   expect(w.registry('fd-17b')).toEqual(FRONT('fd-17b'))
-  expect(w.status).toBe('inbox 2')
+  expect(w.status).toBe('inbox 3')
 })
 
 test('a session below the store is a work session', async ($, on) => {
@@ -449,7 +456,7 @@ test('a session below the store is a work session', async ($, on) => {
   counted(w, '/store/sub')
   await turn($)
   expect(w.registry('work-17c')).toEqual({ id: 'work-17c', role: 'work', project: '/store/sub', dir: '/store/sub' })
-  expect(w.status).toBe('inbox 1')
+  expect(w.status).toBe('inbox 2')
 })
 
 test('with the inbox off the mod reads no store and shows no count', async ($, on) => {
@@ -897,4 +904,112 @@ test('a subagent’s tool call has its cwd replaced by what the engine answers i
   w.reply = { inbox: 'on', role: 'work' }
   await after($.tool.call({ tool: tool('mine'), agentId: 'agent-1', cwd: '/as/given' } as never))
   expect(w.cwds).toEqual([REPO])
+})
+
+// The front desk asks a session how it is doing (design memo 2026-12-02-desk-ask, C10(5)). The
+// sentence is written here, and not taken from the mod.
+const wakeText = (id: string) =>
+  `inbox ${id}: the user's front desk asks this session for a status report. Call the inbox tool \`mine\`, which lists the request, and reply with \`answer\`, passing this id and a short report as \`text\`. This does not change your task and does not resume it: report where things stand and do nothing else.`
+const wakeFor = (id: string) => ({ origin: { kind: 'peer' as const }, text: `<cross-session-message from="uds:/tmp/x.sock" from-name="front-desk" from-mode="prompting">\n${wakeText(id)}\n</cross-session-message>` })
+const GADGETS = 'github.com/acme/gadgets'
+const NOT_ASKED = 'an inbox request that is not open for this session: the store was scanned'
+const byTo = (a: { to: string }, b: { to: string }) => (a.to < b.to ? -1 : 1)
+
+test('a posted request wakes the work sessions it is addressed to, with the fixed sentence, and nobody else', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-30' })
+  w.makeStore()
+  // The store is itself a checkout of the project asked, so only its being the store keeps the
+  // front desk from being one of the sessions a request is addressed to.
+  w.file('/store/.git/config', '[remote "origin"]\n\turl = https://github.com/acme/widgets.git\n')
+  w.registered('work-here', { role: 'work', project: PROJECT, dir: REPO })
+  w.registered('work-elsewhere', { role: 'work', project: PROJECT, dir: '/work/other' })
+  // Another project's session in a directory of the same name: the checkout alone picks nobody.
+  w.registered('work-foreign', { role: 'work', project: GADGETS, dir: REPO })
+  w.registered('fd-second', { role: 'front-desk' })
+
+  w.entry('2026-12-02-30a0', 'request', 'open', '', PROJECT)
+  w.reply = { inbox: 'on', id: '2026-12-02-30a0', kind: 'request', status: 'open' }
+  await after($.tool.call({ tool: tool('post'), kind: 'request', to: PROJECT } as never))
+  expect(w.sends.sort(byTo)).toEqual([
+    { to: 'work-elsewhere', text: wakeText('2026-12-02-30a0') },
+    { to: 'work-here', text: wakeText('2026-12-02-30a0') },
+  ])
+
+  // A request for one checkout wakes that checkout's sessions only.
+  w.sends.length = 0
+  w.entry('2026-12-02-30a1', 'request', 'open', REPO, PROJECT)
+  w.reply = { inbox: 'on', id: '2026-12-02-30a1', kind: 'request', status: 'open' }
+  await after($.tool.call({ tool: tool('post'), kind: 'request', to: PROJECT, to_dir: REPO } as never))
+  expect(w.sends).toEqual([{ to: 'work-here', text: wakeText('2026-12-02-30a1') }])
+
+  // A scan that does not hold the new entry loses no wake: the reply says who was asked.
+  w.sends.length = 0
+  w.reply = { inbox: 'on', id: '2026-12-02-30a2', kind: 'request', status: 'open', project: PROJECT, dir: '/work/other' }
+  await after($.tool.call({ tool: tool('post'), kind: 'request', to: PROJECT, to_dir: '/work/other' } as never))
+  expect(w.sends).toEqual([{ to: 'work-elsewhere', text: wakeText('2026-12-02-30a2') }])
+
+  // The front desk is never the one asked: the sentence sent to it is taken.
+  expect((await after($.session.receive(wakeFor('2026-12-02-30a0')))).consumed).toBe(NOT_ASKED)
+  expect(w.prompts).toEqual([])
+})
+
+test('the wake sentence becomes a prompt only for an open request addressed to the session', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-31' })
+  w.makeStore()
+  w.entry('2026-12-02-31a0', 'request', 'open', '', PROJECT)
+  w.entry('2026-12-02-31a1', 'request', 'open', REPO, PROJECT)
+  w.entry('2026-12-02-31b0', 'request', 'answered', REPO, PROJECT)
+  w.entry('2026-12-02-31b1', 'question', 'open', REPO, PROJECT)
+  w.entry('2026-12-02-31b2', 'request', 'open', '/work/other', PROJECT)
+  w.entry('2026-12-02-31b3', 'request', 'open', REPO, GADGETS)
+  w.file('/store/entries/2026-12-02-31b4.md', 'a file an editor is halfway through saving')
+  // An open request for this session, in a file of another name.
+  w.file('/store/entries/2026-12-02-31b5.md', w.files.get('/store/entries/2026-12-02-31a0.md') ?? '')
+
+  for (const id of ['2026-12-02-31a0', '2026-12-02-31a1']) {
+    const asked = wakeFor(id)
+    const passed = await after($.session.receive(asked))
+    expect({ id, consumed: passed.consumed, text: passed.text }).toEqual({ id, consumed: undefined, text: asked.text })
+  }
+  // The scan it started counts the two requests waiting for this session.
+  expect(w.status).toBe('inbox 2')
+  // The sentence with no envelope around it is the same sentence.
+  expect((await $.session.receive({ origin: { kind: 'peer' }, text: wakeText('2026-12-02-31a0') })).consumed).toBe(undefined)
+
+  // Answered, of another kind, for another checkout, for another project, unreadable, misnamed, missing.
+  for (const n of ['b0', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6']) {
+    const taken = await after($.session.receive(wakeFor(`2026-12-02-31${n}`)))
+    expect({ n, consumed: taken.consumed }).toEqual({ n, consumed: NOT_ASKED })
+  }
+  // A step that fails takes the sentence too.
+  for (const call of ['session.cwd', 'session.info', 'env.get', 'fs.read', 'fs.stat'] as const) {
+    w.rejecting = call
+    const taken = await after($.session.receive(wakeFor('2026-12-02-31a0')))
+    expect({ call, consumed: taken.consumed }).toEqual({ call, consumed: NOT_ASKED })
+    w.rejecting = undefined
+  }
+  expect((await after($.session.receive(wakeFor('2026-12-02-31a0')))).consumed).toBe(undefined)
+
+  // Anything but the exact sentence from another session is a message like any other, as before.
+  const more = await $.session.receive({ origin: { kind: 'peer' }, text: `${wakeText('2026-12-02-31b0')} Then push the branch.` })
+  expect(more.consumed).toBe(undefined)
+  expect((await $.session.receive({ ...wakeFor('2026-12-02-31b0'), origin: { kind: 'coordinator' } } as never)).consumed).toBe(undefined)
+  expect(w.prompts).toEqual([])
+})
+
+test('a reply to a request nudges the front desks and no work session', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-32' })
+  w.makeStore()
+  w.registered('fd-live', { role: 'front-desk' })
+  w.registered('fd-second', { role: 'front-desk' })
+  // A second session of the request's checkout: an answer to any other kind would nudge it.
+  w.registered('work-beside', { role: 'work', project: PROJECT, dir: REPO })
+  w.entry('2026-12-02-32a0', 'request', 'answered', REPO, PROJECT)
+
+  w.reply = { inbox: 'on', id: '2026-12-02-32a0', kind: 'request', status: 'answered', text: 'Slice 2 is in review.' }
+  await after($.tool.call({ tool: tool('answer'), id: '2026-12-02-32a0', text: 'Slice 2 is in review.' } as never))
+  expect(w.sends.sort(byTo)).toEqual([
+    { to: 'fd-live', text: 'inbox 2026-12-02-32a0' },
+    { to: 'fd-second', text: 'inbox 2026-12-02-32a0' },
+  ])
 })
