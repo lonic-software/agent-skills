@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { ID_RE, addresses, configDir, dirname, homeDir, join, layout, locate, parseEntry, readPrefs, realDir, registry, scan, shownTo, waitingCount } from '../core/index.mjs'
-import type { ReadAccess, Scanned, Who } from '../core/index.mjs'
+import { DESK_KINDS, ID_RE, TYPED_KEEP, addresses, configDir, dirname, homeDir, isDeskKind, join, layout, locate, parseEntry, readPrefs, realDir, readTyped, registry, scan, shownTo, typedPath, waitingCount } from '../core/index.mjs'
+import type { DeskKind, ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
 const toolName = (name: (typeof TOOLS)[number]) => `mcp__plugin_inbox_inbox__${name}`
@@ -14,22 +14,34 @@ const FRONT_DESK: Who = { role: 'front-desk' }
 const NUDGE = /^(?:<cross-session-message[^>]*>\s*)?inbox \d{4}-\d{2}-\d{2}-[0-9a-f]{4}(?:\s*<\/cross-session-message>)?$/
 
 /**
- * What a front desk's mod sends the work sessions a request is addressed to. Unlike a nudge it is
- * meant to be read: the receiving mod passes it on as a prompt, which gives an idle session a
- * turn. It has no free text, and it is passed on only for an open request the store holds for the
- * receiving session, so these words from anyone start nothing by themselves.
+ * What a front desk's mod sends the work sessions a request or a message is addressed to: the
+ * kind's sentence (the entry module's table holds both). Unlike a nudge it is meant to be read: the
+ * receiving mod passes it on as a prompt, which gives an idle session a turn. It has no free text,
+ * and it is passed on only for an open entry of the sentence's own kind that the store holds for
+ * the receiving session, so these words from anyone start nothing by themselves.
  */
-const wakeText = (id: string) =>
-  `inbox ${id}: the user's front desk asks this session for a status report. Call the inbox tool \`mine\`, which lists the request, and reply with \`answer\`, passing this id and a short report as \`text\`. This does not change your task and does not resume it: report where things stand and do nothing else.`
 const ID_SLOT = '0000-00-00-0000'
-const WAKE = new RegExp(
-  `^(?:<cross-session-message[^>]*>\\s*)?${wakeText(ID_SLOT)
-    .replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')
-    .replace(ID_SLOT, '(\\d{4}-\\d{2}-\\d{2}-[0-9a-f]{4})')}(?:\\s*<\\/cross-session-message>)?$`,
-)
+const WAKES = (Object.keys(DESK_KINDS) as DeskKind[]).map(kind => ({
+  kind,
+  sentence: new RegExp(
+    `^(?:<cross-session-message[^>]*>\\s*)?${DESK_KINDS[kind]
+      .wake(ID_SLOT)
+      .replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')
+      .replace(ID_SLOT, '(\\d{4}-\\d{2}-\\d{2}-[0-9a-f]{4})')}(?:\\s*<\\/cross-session-message>)?$`,
+  ),
+}))
+
+/**
+ * The prompts that are the user's own sending: Enter at the terminal, and their message through
+ * Remote Control. The engine stamps the origin and no hook can set one. Every other kind, one the
+ * API gains later included, is not the user's, so the list says who is and not who is not.
+ */
+const SENT_BY_USER: readonly string[] = ['composer', 'bridge']
 
 // The mod's whole memory. All three belong to this load of the module: they start empty at a
 // restart or a reload, and no event moves one from a session id to another (design memo, C32).
+// What the user sent at a front desk is not kept here but in a file beside the session's registry
+// file, which goes wherever that file goes: it belongs to one session id, and a reload starts without it.
 let ticking: { cancel(): void } | undefined
 /** The registry file this load last wrote. */
 let registered: string | undefined
@@ -102,8 +114,68 @@ async function place($: EngineInterface, fs: ReadAccess): Promise<Where | null> 
 async function put($: EngineInterface, fs: ReadAccess, path: string, id: string, who: Who) {
   const text = `${JSON.stringify(who.role === 'work' ? { id, role: who.role, project: who.project, dir: who.dir } : { id, role: who.role })}\n`
   if ((await fs.read(path)) !== text) await $.fs.write(path, text)
-  if (registered !== undefined && registered !== path) await $.fs.remove(registered).catch(() => {})
+  if (registered !== undefined && registered !== path) await forget($, registered)
   registered = path
+}
+
+/**
+ * Removes a registry file and the prompts kept beside it. Neither needs to be there. It is the one
+ * place the mod removes a file (a test holds it to that), so no path removes a registry file and
+ * leaves the prompts. A prompts file can still be left behind, as when a session dies without an
+ * end; the server reads none that has no registry record beside it.
+ */
+async function forget($: EngineInterface, path: string) {
+  await $.fs.remove(path).catch(() => {})
+  await $.fs.remove(typedPath(path)).catch(() => {})
+}
+
+/**
+ * At a front desk, asks that a prompt the user sent be added to the session's file of prompts,
+ * which keeps the last few. The server reads that file, and lets the front desk pass on as the
+ * user's words only a text that is in it. It runs in the registry's line, and its caller does not
+ * wait for it: the prompt goes on at once, and a step that fails writes nothing and stops nothing. A file
+ * that is there and cannot be read is left as it is, so one failed read does not cost the prompts
+ * kept before it; only a file that is missing, or is not this session's record, starts anew. The session
+ * id is read in the link, as for the registry file. A work session records nothing, and nothing
+ * is written before the tools have made `.sessions`.
+ */
+function record($: EngineInterface, text: string): Promise<void> {
+  return inLine(async () => {
+    const fs = access($)
+    const where = await place($, fs)
+    if (where === null || (await sessionDir($)) !== where.storeDir) return
+    if (!(await isDir(fs, where.sessions))) return
+    const id = await $.session.id()
+    if (id === ended) return
+    const path = typedPath(join(where.sessions, registryName(id)))
+    let kept: string[] | null
+    try {
+      kept = readTyped(await $.fs.read(path), id) ?? []
+    } catch {
+      // A read rejects for a missing file and for one it could not read. Only the first starts
+      // anew; a listing that fails too leaves the file alone.
+      const name = typedPath(registryName(id))
+      kept = (await $.fs.list(where.sessions)).some(entry => entry.name === name) ? null : []
+    }
+    if (kept === null) return
+    await $.fs.write(path, `${JSON.stringify({ id, typed: [...kept, text].slice(-TYPED_KEEP) })}\n`)
+  }).catch(() => {})
+}
+
+/**
+ * Whether this session may be a front desk, by the test `record` makes. A step that fails answers
+ * yes: `record` runs later and may succeed, so a session that cannot be told from a front desk
+ * just now is treated as one.
+ */
+async function mayBeFrontDesk($: EngineInterface): Promise<boolean> {
+  try {
+    const where = await place($, access($))
+    if (where === null) return false
+    const dir = await sessionDir($)
+    return dir === undefined || dir === where.storeDir
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -164,6 +236,8 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
  * queued before the end can have run under the next id already (a clear changes the id while a
  * scan is under way), and that file is the next session's. The ending id's file is looked for
  * where this load last wrote one, or else, as after a reload, in the store the preference names.
+ * The prompts kept beside it go too, at every end: when only this plugin is unloaded and comes
+ * back, the user sends the prompt again.
  */
 function unregister($: EngineInterface, id: string) {
   return inLine(async () => {
@@ -172,7 +246,7 @@ function unregister($: EngineInterface, id: string) {
       if (dir === undefined) return
       const path = join(dir, registryName(id))
       if (registered === path) registered = undefined
-      await $.fs.remove(path)
+      await forget($, path)
     } catch {
       // already gone
     }
@@ -189,11 +263,11 @@ async function sessionDir($: EngineInterface): Promise<string | undefined> {
 }
 
 /**
- * Whether the store holds an open request addressed to this session under `id`. The store and the
- * session's project and checkout are found as a scan finds them, and the one file is read. Any
- * step that fails answers no.
+ * Whether the store holds, under `id`, an open entry of `kind` addressed to this session. The store
+ * and the session's project and checkout are found as a scan finds them, and the one file is read.
+ * Any step that fails answers no.
  */
-async function isAsked($: EngineInterface, id: string): Promise<boolean> {
+async function isAsked($: EngineInterface, id: string, kind: DeskKind): Promise<boolean> {
   try {
     const fs = access($)
     const where = await place($, fs)
@@ -201,7 +275,7 @@ async function isAsked($: EngineInterface, id: string): Promise<boolean> {
     if (where === null || at === undefined || at === where.storeDir) return false
     const who: Who = { role: 'work', ...(await locate(fs, at)) }
     const parsed = parseEntry((await fs.read(join(layout(where.storeDir).entries, `${id}.md`))) ?? '')
-    return parsed.ok && parsed.entry.id === id && parsed.entry.kind === 'request' && shownTo(parsed.entry, who)
+    return parsed.ok && parsed.entry.id === id && parsed.entry.kind === kind && shownTo(parsed.entry, who)
   } catch {
     return false
   }
@@ -226,15 +300,15 @@ async function tell($: EngineInterface, where: Where, text: string, wants: (reco
   for (const { path, record } of await registry(access($), where.storeDir)) {
     if (record.id === me || !wants(record)) continue
     const sent = await $.session.send({ to: { sessionId: record.id }, text }).catch(() => null)
-    if (sent?.isDelivered === false) await $.fs.remove(path).catch(() => {})
+    if (sent?.isDelivered === false) await forget($, path)
   }
 }
 
 /**
  * After a call returned: a scan, and for a new or answered entry the messages, from that scan's
- * read. Who is told depends on who has to act next. A posted request: the work sessions it is
- * addressed to, with the sentence that wakes them. Any other post, and a reply to a request: the
- * front desks, with a nudge. An answer to any other entry: the work sessions of its checkout,
+ * read. Who is told depends on who has to act next. A posted request or message: the work sessions
+ * it is addressed to, with its kind's sentence, which wakes them. Any other post, and a reply to a
+ * request or a message: the front desks, with a nudge. An answer to any other entry: the work sessions of its checkout,
  * with a nudge.
  */
 async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: string | null | undefined, isOwn: boolean) {
@@ -250,10 +324,10 @@ async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: st
     if (tool === 'post') {
       // The reply says what was posted, so a scan that could not read the new file loses no wake.
       const asked = entry ?? (typeof reply?.project === 'string' && typeof reply.dir === 'string' ? { kind: reply.kind, project: reply.project, dir: reply.dir } : undefined)
-      if (asked?.kind === 'request') await tell($, seen.where, wakeText(id), record => addresses(asked, record))
+      if (asked !== undefined && isDeskKind(asked.kind)) await tell($, seen.where, DESK_KINDS[asked.kind].wake(id), record => addresses(asked, record))
       else await nudge(isFrontDesk)
     } else if (tool === 'answer' && entry !== undefined) {
-      if (entry.kind === 'request') await nudge(isFrontDesk)
+      if (isDeskKind(entry.kind)) await nudge(isFrontDesk)
       else await nudge(record => record.role === 'work' && record.dir === entry.dir)
     }
   } catch {
@@ -284,8 +358,8 @@ export const register: Register = on => {
 
   // The timer goes only when this plugin is unloaded. After any other end the process either exits,
   // and takes the timer along, or goes on, and still needs its scans. Nothing that comes after an
-  // end but a start event writes the ended id's file again: a clear or a resume gives the session
-  // another id, which the next scan registers.
+  // end but a start event writes the ended id's file again: a clear, or a resume of another session,
+  // moves this process to another id, which the next scan registers.
   on('session.end', async ($, e, next) => {
     ended = e.sessionId
     if (e.reason === 'unload') ticking?.cancel()
@@ -299,8 +373,9 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The one event at which the mod lets a turn start: the wake sentence for a request the store
-  // holds, open, for this session. The store decides it each time; the mod remembers nothing.
+  // The one event at which the mod lets a turn start: the sentence of a request or a message, for
+  // an entry of that kind the store holds, open, for this session. The store decides it each time;
+  // the mod remembers nothing.
   on('session.receive', ($, e, next) => {
     if (e.origin.kind !== 'peer') return next(e)
     const text = e.text.trim()
@@ -308,13 +383,32 @@ export const register: Register = on => {
       void look($, true)
       return { consumed: 'an inbox nudge: the store was scanned' }
     }
-    const id = WAKE.exec(text)?.[1]
-    if (id === undefined) return next(e)
-    return isAsked($, id).then(isOpenForMe => {
-      void look($, true)
-      return isOpenForMe ? next(e) : { consumed: 'an inbox request that is not open for this session: the store was scanned' }
-    })
+    for (const { kind, sentence } of WAKES) {
+      const id = sentence.exec(text)?.[1]
+      if (id === undefined) continue
+      return isAsked($, id, kind).then(isOpenForMe => {
+        void look($, true)
+        return isOpenForMe ? next(e) : { consumed: `an inbox ${kind} that is not open for this session: the store was scanned` }
+      })
+    }
+    return next(e)
   })
+
+  // What the user sends at a front desk is recorded, so that the server can tell their words from
+  // the front desk's. A prompt the person does not see as typed, and a slash command's line, are
+  // not their words to a session. What is recorded is the text that entered the session, once it
+  // has: a prompt a hook beneath dropped is in no record, and one a hook beneath rewrote is recorded
+  // as the model read it, which is the text the front desk can pass on.
+  on('prompt.submit', async ($, e, next) => {
+    const entered = await next(e)
+    if (entered.drop === undefined && SENT_BY_USER.includes(e.origin.kind) && e.isMeta !== true && e.command === undefined) void record($, entered.text)
+    return entered
+  })
+
+  // A front desk shows no prompt suggestion. The engine writes its guess from the conversation,
+  // which at a front desk holds what sessions of every project posted; taken with Tab and sent,
+  // it would be recorded above as the user's words.
+  on('prompt.suggest', async ($, e, next) => ((await mayBeFrontDesk($)) ? { isShown: false } : next(e)))
 
   for (const tool of TOOLS) {
     on('tool.call', { tool: new RegExp(`^${toolName(tool)}$`) }, async ($, e, next) => {

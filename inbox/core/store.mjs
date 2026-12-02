@@ -1,6 +1,7 @@
 // The store: a directory of Markdown files, one per entry.
 //
-//   entries/<id>.md   open and answered entries        .sessions/  the mod's registry
+//   entries/<id>.md   open and answered entries        .sessions/  the mod's registry, and beside a
+//                                                                 front desk's record its prompts
 //   done/<id>.md      finished entries                 .locks/     the server's locks
 //   projects/<slug>.md  one per project                .tmp/       the server's temporary files
 //   CLAUDE.md, AGENTS.md  tell a session opened here that it is the front desk
@@ -9,7 +10,7 @@
 // entry is the server's alone: every change takes the entry's lock, reads the entry again, checks
 // the state it starts from, writes a temporary file and renames it into place.
 
-import { ID_RE, KINDS, REQUEST_TITLE, addresses, hasAnswerHeading, isOneLine, needsUser, parseEntry, serializeEntry, trimBlankLines } from './entry.mjs'
+import { DESK_KINDS, ID_RE, KINDS, addresses, hasAnswerHeading, isDeskKind, isOneLine, needsUser, parseEntry, serializeEntry, trimBlankLines } from './entry.mjs'
 import { basename, join, projectSlug } from './project.mjs'
 
 export const STALE_LOCK_MS = 30_000
@@ -52,17 +53,18 @@ front desk, and should ignore the rest of this note.
   request by passing its id to \`mine\` as \`ack\`. Give up only when its \`age_seconds\` under \`asked\`
   has reached 600 with no reply, when its \`registered\` there is 0, or when the user says so: tell
   the user plainly that no reply came, and close the open request the same way.
+- To pass on what the user says to a project's session, call \`post\` with \`kind: "message"\`, \`to\`,
+  optionally \`to_dir\`, and as \`body\` one whole prompt the user sent here, exactly as they sent it.
+  The server refuses any other text: never write, shorten or join the words yourself, and when
+  they were spread over several prompts, ask the user to say it in one. With several sessions
+  registered for the project, name one checkout as \`to_dir\`, and ask the user which when that is
+  not clear. Then follow the message as you follow a request: when it shows under \`replies\`, tell
+  the user the reply and close it with \`ack\`; when its \`age_seconds\` has reached 600 with no reply,
+  its \`registered\` is 0, or the user says so, tell the user plainly that no session took it, and
+  close it the same way.
 - Never edit a \`status\` line, and never move or delete a file here by hand. Only the tools change
   an entry's state.
 `
-
-/** What the reply to a posted request tells the front desk to do next. */
-export const REQUEST_NEXT =
-  'Call `mine`, and then `wait` and `mine` again, until this request shows under `replies`. Then tell the user the reply and close the request by passing its id to `mine` as `ack`. Give up only when the request\'s `age_seconds` under `asked` has reached 600 with no reply, when its `registered` there is 0, or when the user says so: tell the user plainly that no reply came, and close the open request the same way.'
-
-/** What a work session's `mine` says beside the requests it lists. */
-export const REQUEST_NOTE =
-  'A request is the front desk asking, for the user, how this session is doing. Reply by calling `answer` with the request\'s id and a short status report as `text`. The report changes nothing about your task: do not start, stop or change work because of it. A work session never acknowledges a request.'
 
 /** Creates the store's folders and its two front desk notes, where they are missing. */
 export async function ensureStore(fs, dir) {
@@ -131,6 +133,55 @@ export async function registry(fs, dir) {
   return found
 }
 
+/** How many of a front desk's prompts its mod keeps, the oldest dropped. */
+export const TYPED_KEEP = 8
+
+/** Where the prompts sent in the session of a registry file are kept: beside it, as `<id>.typed`. */
+export function typedPath(registryPath) {
+  return registryPath.replace(/\.json$/, '.typed')
+}
+
+/**
+ * The prompts a `.typed` file holds for the session `id`, oldest first, or null when its text is
+ * not that record: an object naming that id, with `typed` a list of texts.
+ */
+export function readTyped(text, id) {
+  let record
+  try {
+    record = JSON.parse(text ?? '')
+  } catch {
+    return null
+  }
+  if (record === null || typeof record !== 'object' || record.id !== id) return null
+  return Array.isArray(record.typed) && record.typed.every(text => typeof text === 'string') ? record.typed : null
+}
+
+/** A text with each run of whitespace made one space and none at its ends: how two are compared. */
+const words = text => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * The prompt the user sent at a front desk that `body` is, whole, or null when it is none of them.
+ * Only the `.typed` file beside a registry record of role front-desk is read, so a file that some
+ * other session wrote, or one left by a front desk that is no longer registered, counts for
+ * nothing. What comes back is the recorded text and not `body`: the caller picks which prompt, and
+ * nothing of its text but the length of its runs of whitespace.
+ */
+export async function sentPrompt(fs, dir, body) {
+  if (typeof body !== 'string' || words(body) === '') return null
+  let found = null
+  for (const { path, record } of await registry(fs, dir)) {
+    if (record.role !== 'front-desk') continue
+    let text
+    try {
+      text = await fs.read(typedPath(path))
+    } catch {
+      continue
+    }
+    for (const sent of readTyped(text, record.id) ?? []) if (words(sent) === words(body)) found = sent
+  }
+  return found
+}
+
 /** The project and checkout of each registered work session. */
 export async function workSessions(fs, dir) {
   return (await registry(fs, dir)).flatMap(({ record }) =>
@@ -155,7 +206,7 @@ export function present(entry) {
 
 /**
  * What the front desk sees: every open entry by project, and how many answers wait for a session.
- * Requests are its own and are kept apart: under `asked` those still open, each with its age by
+ * Entries of its own kinds are kept apart: under `asked` those still open, each with its age by
  * `now` and how many of `sessions` (the registered work sessions) it is addressed to, and under
  * `replies` those a session has answered.
  */
@@ -165,7 +216,7 @@ export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {})
   const replies = []
   let waiting = 0
   for (const entry of scanned.entries) {
-    if (entry.kind === 'request') {
+    if (isDeskKind(entry.kind)) {
       if (entry.status !== 'open') replies.push(present(entry))
       else asked.push({ ...present(entry), age_seconds: Math.floor((now.getTime() - Date.parse(entry.created)) / 1000), registered: sessions.filter(session => addresses(entry, session)).length })
     } else if (entry.status === 'open') (open[entry.project] ??= []).push(present(entry))
@@ -175,44 +226,45 @@ export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {})
 }
 
 /**
- * Whether a work session is shown an entry: an open request addressed to it, or an entry of any
- * other kind from its project. `workView`, `statusPairs` and the mod's wake gate all ask here, and
+ * Whether a work session is shown an entry: an open one of a front desk kind addressed to it, or
+ * an entry of any other kind from its project. `workView`, `statusPairs` and the mod's wake gate all ask here, and
  * none has a test of its own, so what `wait` compares and what a wake starts a turn for is what
  * `mine` lists.
  */
 export function shownTo(entry, who) {
-  return entry.kind === 'request' ? entry.status === 'open' && addresses(entry, who) : entry.project === who.project
+  return isDeskKind(entry.kind) ? entry.status === 'open' && addresses(entry, who) : entry.project === who.project
 }
 
 /**
  * What a work session sees: its own checkout's entries, and apart from them its project's others.
- * Of the requests it sees only the open ones addressed to it, under `requests`, with the note that
- * says what to do with one.
+ * Of the front desk's kinds it sees only the open entries addressed to it, each kind under a list
+ * of its own (`requests`, `messages`), with the note that says what to do with one.
  */
 export function workView(scanned, who) {
-  const view = { answered: [], open: [], elsewhere: { answered: [], open: [] }, requests: [] }
+  const view = { answered: [], open: [], elsewhere: { answered: [], open: [] } }
+  for (const { list } of Object.values(DESK_KINDS)) view[list] = []
   for (const entry of scanned.entries) {
     if (!shownTo(entry, who)) continue
-    if (entry.kind === 'request') {
-      view.requests.push(present(entry))
+    if (isDeskKind(entry.kind)) {
+      view[DESK_KINDS[entry.kind].list].push(present(entry))
       continue
     }
     const side = entry.dir === who.dir ? view : view.elsewhere
     side[entry.status === 'answered' ? 'answered' : 'open'].push(present(entry))
   }
-  if (view.requests.length > 0) view.request_note = REQUEST_NOTE
+  for (const [kind, { list, note }] of Object.entries(DESK_KINDS)) if (view[list].length > 0) view[`${kind}_note`] = note
   return view
 }
 
 /**
  * The status-line count: what waits for this session to act. For the front desk, the open entries
- * that are not requests and the requests that were answered; for a work session, the answers
- * waiting in its checkout and the open requests addressed to it.
+ * that are not of its own kinds and those of its own kinds that were answered; for a work
+ * session, the answers waiting in its checkout and the open requests and messages addressed to it.
  */
 export function waitingCount(scanned, who) {
-  if (who.role === 'front-desk') return scanned.entries.filter(entry => (entry.kind === 'request' ? entry.status === 'answered' : entry.status === 'open')).length
+  if (who.role === 'front-desk') return scanned.entries.filter(entry => (isDeskKind(entry.kind) ? entry.status === 'answered' : entry.status === 'open')).length
   const view = workView(scanned, who)
-  return view.answered.length + view.requests.length
+  return Object.values(DESK_KINDS).reduce((count, { list }) => count + view[list].length, view.answered.length)
 }
 
 /**
@@ -230,8 +282,8 @@ export function statusPairs(scanned, who) {
 /**
  * What changed since `before`, and the pairs to compare the next scan with. An id that is new, or
  * has another status, is a change. So is one that is no longer among the pairs: it is reported
- * with the status its entry has now when the entry is still in `entries/` (a request a session
- * has answered is no longer listed for the others it asked), and as done when its file has left.
+ * with the status its entry has now when the entry is still in `entries/` (a request or a message a
+ * session has answered is no longer listed for the others it was addressed to), and as done when its file has left.
  * An id whose file is still there but cannot be read just now keeps the status it had: a file an
  * editor is halfway through saving is not a change.
  * @param {Map<string, string>} before
@@ -315,26 +367,34 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
 
   return {
     /**
-     * Creates an open entry and answers `{ entry }`. For a request, `who` is the project and
-     * checkout it is addressed to (`dir` is '' for any checkout), its title is the fixed one, and
-     * any text passed with it is refused.
+     * Creates an open entry and answers `{ entry }`. For a front desk kind, `who` is the project
+     * and checkout it is addressed to (`dir` is '' for any checkout) and its title is the fixed
+     * one. A request is refused any text passed with it. A message must have a body and is refused
+     * any other text; that the body is the user's words is the server's check, made before this.
      */
     async post({ who, kind, title, body = '', item = '', ref = '' }) {
       if (!KINDS.includes(kind)) return { refused: `kind must be one of ${KINDS.join(', ')}` }
-      if (kind === 'request') {
-        if ([title ?? '', body, item, ref].some(text => text !== '')) {
-          return { refused: 'a request carries no text: it asks for a status report and nothing else. Leave out title, body, item and ref; nothing was written' }
+      if (isDeskKind(kind)) {
+        const desk = DESK_KINDS[kind]
+        if (!desk.hasBody && [title ?? '', body, item, ref].some(text => text !== '')) {
+          return { refused: `a ${kind} carries no text: it ${desk.does} and nothing else. Leave out title, body, item and ref; nothing was written` }
+        }
+        if (desk.hasBody && [title ?? '', item, ref].some(text => text !== '')) {
+          return { refused: `a ${kind} carries its \`body\` and no other text: it ${desk.does}. Leave out title, item and ref; nothing was written` }
+        }
+        if (desk.hasBody && (typeof body !== 'string' || body.trim() === '')) {
+          return { refused: `a ${kind} needs \`body\`: it ${desk.does}; nothing was written` }
         }
         if (!isOneLine(who.project) || who.project === '' || !isOneLine(who.dir)) {
-          return { refused: 'a request needs `to`, a project key on one line, and `to_dir`, when given, a checkout\'s path on one line; nothing was written' }
+          return { refused: `a ${kind} needs \`to\`, a project key on one line, and \`to_dir\`, when given, a checkout's path on one line; nothing was written` }
         }
-        title = REQUEST_TITLE
+        title = desk.title
       }
       if (!isOneLine(title) || title.trim() === '') return { refused: 'title must be one line of text' }
       if (typeof body !== 'string') return { refused: 'body must be text' }
       if (!isOneLine(who.project) || !isOneLine(who.dir)) return { refused: 'the caller\'s directory and project must each be one line: a path with a line break cannot post' }
       body = body.replace(/\r\n?/g, '\n')
-      if (hasAnswerHeading(body)) return { refused: 'the body has a line "## Answer": that section holds only the user\'s answer, so a body may not carry one' }
+      if (hasAnswerHeading(body)) return { refused: 'the body has a line "## Answer": that section holds only the user\'s answer, so a body may not carry one. Where the body is the user\'s own words, ask them to send the words again without that line' }
       if (!isOneLine(item) || !isOneLine(ref)) return { refused: 'item and ref must each be one line' }
       const created = now().toISOString()
       for (let draw = 0; draw < ID_DRAWS; draw++) {
@@ -348,27 +408,27 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
     },
 
     /**
-     * The move on an open entry, and whose it is depends on the kind. A request is answered by a
-     * work session it is addressed to, with the `text` it passes, and becomes answered; text
-     * already in the file is not a report. Every other kind is the front desk's: with `text` that
+     * The move on an open entry, and whose it is depends on the kind. A front desk kind is
+     * answered by a work session it is addressed to, with the `text` it passes, and becomes
+     * answered; text already in the file is not a reply. Every other kind is the front desk's: with `text` that
      * is the answer; without it, the text under `## Answer` is committed as written. A question or
      * owed entry becomes answered and must have answer text; an informing entry becomes done.
      */
     answer({ id, text, who }) {
       return update(id, entry => {
         const given = typeof text === 'string' ? trimBlankLines(text) : ''
-        if (entry.kind === 'request') {
+        if (isDeskKind(entry.kind)) {
           if (!addresses(entry, who)) {
-            if (who.role !== 'work') return { refused: `a request is answered by a work session it is addressed to, never by the front desk. Close entry ${id} by passing its id to mine as ack; nothing changed` }
+            if (who.role !== 'work') return { refused: `a ${entry.kind} is answered by a work session it is addressed to, never by the front desk. Close entry ${id} by passing its id to mine as ack; nothing changed` }
             const whose = entry.project !== who.project ? `the work sessions of another project (${entry.project})` : `another checkout (${entry.dir})`
             return { refused: `entry ${id} is addressed to ${whose}; nothing changed` }
           }
           if (entry.status !== 'open') return stateRefusal(entry, 'open')
-          if (given === '') return { refused: `a reply to a request needs \`text\`, a short status report: text typed into the file of entry ${id} is not one; nothing changed` }
+          if (given === '') return { refused: `a reply to a ${entry.kind} needs \`text\`, ${DESK_KINDS[entry.kind].replyText}: text typed into the file of entry ${id} is not one; nothing changed` }
           return { ...entry, answer: given, answered: now().toISOString(), status: 'answered' }
         }
         if (who.role !== 'front-desk') {
-          return { refused: `only the front desk answers an entry that is not a request: a session whose cwd is the store directory ${dir}. A work session reads its answers with mine. Nothing changed` }
+          return { refused: `only the front desk answers an entry of kind "${entry.kind}": a session whose cwd is the store directory ${dir}. A work session reads its answers with mine. Nothing changed` }
         }
         if (entry.status !== 'open') return stateRefusal(entry, 'open')
         const answer = given !== '' ? given : entry.answer
@@ -380,19 +440,19 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
     },
 
     /**
-     * The acknowledgement that finishes an entry. A request is the front desk's alone to close,
-     * answered or still open (giving up on it), so no reply goes before the user saw it. Every
+     * The acknowledgement that finishes an entry. A front desk kind is the front desk's alone to
+     * close, answered or still open (giving up on it), so no reply goes before the user saw it. Every
      * other kind is a work session's, answered to done: only from the entry's own project; from
      * another checkout only with `take`; and for an entry posted with an item, only when the same
      * item is passed.
      */
     ack({ id, who, item = '', take = false }) {
       return update(id, entry => {
-        if (entry.kind === 'request') {
-          if (who.role !== 'front-desk') return { refused: `only the front desk closes a request, once the user has seen the reply; a work session replies to entry ${id} with answer and never acknowledges it. Nothing changed` }
+        if (isDeskKind(entry.kind)) {
+          if (who.role !== 'front-desk') return { refused: `only the front desk closes a ${entry.kind}, once the user has seen the reply; a work session replies to entry ${id} with answer and never acknowledges it. Nothing changed` }
           return { ...entry, status: 'done' }
         }
-        if (who.role === 'front-desk') return { refused: 'the front desk does not acknowledge answers: the session an answer is for does. It closes only a request. Nothing changed' }
+        if (who.role === 'front-desk') return { refused: 'the front desk does not acknowledge answers: the session an answer is for does. It closes only what it posted, a request or a message. Nothing changed' }
         if (entry.project !== who.project) return { refused: `entry ${id} belongs to another project (${entry.project}); nothing changed` }
         if (entry.status !== 'answered') return stateRefusal(entry, 'answered')
         if (entry.dir !== who.dir && take !== true) {

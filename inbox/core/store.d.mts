@@ -31,10 +31,6 @@ export interface WriteAccess extends ReadAccess {
 
 export const STALE_LOCK_MS: number
 export const FRONT_DESK_NOTE: string
-/** What the reply to a posted request tells the front desk to do next. */
-export const REQUEST_NEXT: string
-/** What a work session's `mine` says beside the requests it lists. */
-export const REQUEST_NOTE: string
 export interface Layout {
   dir: string
   entries: string
@@ -62,6 +58,17 @@ export interface Registered {
 }
 /** The mod's registry, read from `.sessions/`. A record is not a promise that its session is alive. */
 export function registry(fs: ReadAccess, dir: string): Promise<Registered[]>
+/** How many of a front desk's prompts its mod keeps. */
+export const TYPED_KEEP: number
+/** Where the prompts sent in the session of a registry file are kept: beside it, as `<id>.typed`. */
+export function typedPath(registryPath: string): string
+/** The prompts a `.typed` file holds for the session `id`, oldest first, or null when its text is not that record. */
+export function readTyped(text: string | null | undefined, id: string): string[] | null
+/**
+ * The prompt the user sent at a registered front desk that `body` is, whole, compared with each
+ * run of whitespace as one space: the text as recorded, or null when it is none of them.
+ */
+export function sentPrompt(fs: ReadAccess, dir: string, body: unknown): Promise<string | null>
 /** The project and checkout of each registered work session. */
 export function workSessions(fs: ReadAccess, dir: string): Promise<({ role: 'work' } & Place)[]>
 
@@ -82,13 +89,13 @@ export interface Presented {
 }
 export function present(entry: Entry): Presented
 export interface FrontDeskView {
-  /** Open entries that are not requests. */
+  /** Open entries that are not of a front desk kind. */
   open: Record<string, Presented[]>
-  /** Answered entries that are not requests. */
+  /** Answered entries that are not of a front desk kind. */
   waiting: number
-  /** Open requests, with their age and how many registered work sessions each is addressed to. */
+  /** Open requests and messages, with their age and how many registered work sessions each is addressed to. */
   asked: (Presented & { age_seconds: number; registered: number })[]
-  /** Answered requests. */
+  /** Answered requests and messages. */
   replies: Presented[]
   sessions: Place[]
   unreadable: Scanned['unreadable']
@@ -102,12 +109,16 @@ export interface WorkView {
   requests: Presented[]
   /** Present when `requests` is not empty. */
   request_note?: string
+  /** The open messages addressed to this session; each body is what the user sent at the front desk. */
+  messages: Presented[]
+  /** Present when `messages` is not empty. */
+  message_note?: string
 }
 export function workView(scanned: Scanned, who: Place): WorkView
 export type Who = { role: 'front-desk' } | ({ role: 'work' } & Place)
 /** The status-line count: what waits for this session to act. */
 export function waitingCount(scanned: Scanned, who: Who): number
-/** Whether a work session is shown an entry: an open request addressed to it, or another kind of entry from its project. */
+/** Whether a work session is shown an entry: an open one of a front desk kind addressed to it, or another kind of entry from its project. */
 export function shownTo(entry: Entry, who: Place): boolean
 /** The (id, status) pairs `wait` compares: for the front desk every scanned entry's, for a work session those of the entries its `mine` lists. */
 export function statusPairs(scanned: Scanned, who: Who): Map<string, Status>
@@ -124,7 +135,7 @@ export function pairChanges(
 
 export type Outcome = { entry: Entry; refused?: undefined } | { refused: string; entry?: undefined }
 export interface Store {
-  /** For a request, `who` is the project and checkout it is addressed to, and no text is passed. */
+  /** For a front desk kind, `who` is the project and checkout it is addressed to; a request is passed no text, a message its body alone. */
   post(args: { who: Place; kind: Kind; title?: string; body?: string; item?: string; ref?: string }): Promise<Outcome>
   answer(args: { id: string; text?: string; who: Who }): Promise<Outcome>
   ack(args: { id: string; who: Who; item?: string; take?: boolean }): Promise<Outcome>
