@@ -33,16 +33,20 @@ marker() { # cwd → the marker path when it exists
   local gd; gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) || return 1
   [ -f "$gd/powerup-active" ] && printf '%s\n' "$gd/powerup-active"
 }
-skills_dir() { # marker → its skills dir, else the installed one
-  local d; d=$(sed -n 's/^skills_dir=//p' "$1" | head -n 1)
-  [ -d "$d" ] || d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
-  [ -d "$d" ] || d="$(dirname "$0")/../skills"
-  printf '%s\n' "$d"
+skill_script() { # marker, a script's path below skills/ → the first copy that can run: the marker's
+  # skills, the configuration directory's, the ones installed beside this hook. With none, the
+  # configuration directory's path, for the log line.
+  local d
+  for d in "$(sed -n 's/^skills_dir=//p' "$1" | head -n 1)" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" \
+           "$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/skills"; do
+    [ -n "$d" ] && [ -x "$d/$2" ] && { printf '%s\n' "$d/$2"; return; }
+  done
+  printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/$2"
 }
 
 gate_render() { # cwd marker workspace
-  local sd ledger memo out st
-  sd=$(skills_dir "$2"); ledger="$sd/design-doc/design-ledger"
+  local ledger memo out st
+  ledger=$(skill_script "$2" design-doc/design-ledger)
   [ -x "$ledger" ] || oops "no design-ledger at $ledger; render of $3 not gated"
   command -v "${TETEL_BIN:-tetel}" >/dev/null 2>&1 || oops "tetel not on PATH; render of $3 not gated"
   memo=$(cd "$1" && "${TETEL_BIN:-tetel}" render --workspace "$3" 2>/dev/null) || oops "tetel render --workspace $3 failed; not gated"
@@ -62,8 +66,8 @@ gate_agent() { # cwd marker subagent_type
     lonic-grounder) step=ground ;;
     *) exit 0 ;;
   esac
-  local sd ledger out st
-  sd=$(skills_dir "$2"); ledger="$sd/design-doc/design-ledger"
+  local ledger out st
+  ledger=$(skill_script "$2" design-doc/design-ledger)
   [ -x "$ledger" ] || oops "no design-ledger at $ledger; $3 not gated"
   out=$(cd "$1" && "$ledger" gate "$step" 2>&1); st=$?
   case "$st" in
@@ -80,8 +84,8 @@ gate_ask() { # cwd marker
   # a fleet's run.json or the marker's resolved line records.
   local gcd; gcd=$(cd "$1" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   grep -qx 'params=resolved' "$2" || { [ -n "$gcd" ] && [ -f "$gcd/fleet/run.json" ]; } || exit 0
-  local sd pm out st
-  sd=$(skills_dir "$2"); pm="$sd/powerup/powerup-mark"
+  local pm out st
+  pm=$(skill_script "$2" powerup/powerup-mark)
   [ -x "$pm" ] || oops "no powerup-mark at $pm; AskUserQuestion not window-gated"
   out=$(cd "$1" && "$pm" in-window 2>&1); st=$?
   case "$st" in

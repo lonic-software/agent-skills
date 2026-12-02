@@ -55,7 +55,7 @@ ask_user() { # cwd → "ask the user first" or its out-of-window form
   gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) && m="$gd/powerup-active" \
     && [ -f "$m" ] && grep -qxE 'powerup-auto|queue-run|queue-fleet|powerup-fleet' "$m" || { printf 'ask the user first'; return; }
   sd=$(sed -n 's/^skills_dir=//p' "$m" | head -n 1); [ -x "$sd/powerup/powerup-mark" ] || sd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
-  [ -x "$sd/powerup/powerup-mark" ] || sd="$(dirname "$0")/../skills"
+  [ -x "$sd/powerup/powerup-mark" ] || sd="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/skills"
   if (cd "$1" && "$sd/powerup/powerup-mark" in-window >/dev/null 2>&1); then printf 'ask the user first'
   else printf 'ask the user first, and it is outside the run'"'"'s availability window: park the item (queue-run §1d) and take another'; fi
 }

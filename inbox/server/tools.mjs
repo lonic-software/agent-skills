@@ -10,7 +10,7 @@ export const MAX_WAIT_MINUTES = 5
 
 const off = config =>
   config === null
-    ? 'The inbox is off, and nothing was written: CLAUDE_CONFIG_DIR is set to a path that is not absolute, so the preference file cannot be found.'
+    ? 'The inbox is off, and nothing was written: CLAUDE_CONFIG_DIR is set to a path the inbox cannot use (a relative one, or a network path), so the preference file cannot be found.'
     : `The inbox is off, and nothing was written. It is on when the file ${prefsPath(config)} has the line "inbox: on".`
 
 const cwd = {

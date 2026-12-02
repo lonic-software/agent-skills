@@ -502,7 +502,7 @@ test('with a configuration directory that cannot be told, every tool answers off
   for (const name of NAMES) {
     const r = await tools(name, { cwd: s.work, kind: 'question', title: 't', body: 'b', id: 'x', text: 't' })
     assert.equal(r.inbox, 'off', name)
-    assert.match(r.message, /CLAUDE_CONFIG_DIR is set to a path that is not absolute/, name)
+    assert.match(r.message, /CLAUDE_CONFIG_DIR is set to a path the inbox cannot use/, name)
   }
   assert.equal(existsSync(s.store), false)
 })

@@ -163,7 +163,7 @@ test('with a CLAUDE_CONFIG_DIR that is not absolute the server is off and does n
   try {
     const reply = await server.call('post', { cwd: work, kind: 'question', title: 't', body: 'b' })
     assert.equal(reply.inbox, 'off')
-    assert.match(reply.message, /not absolute/)
+    assert.match(reply.message, /cannot use/)
     assert.equal(existsSync(join(home, '.claude', 'lonic', 'inbox')), false)
   } finally {
     await server.stop()

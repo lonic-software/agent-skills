@@ -104,6 +104,8 @@ self_test() {
     [ "$out" = "$(CLAUDE_CONFIG_DIR="$tmp/cfg" "$mark" path "$tmp/plain")" ] && ok "powerup-mark names the same record" || bad "powerup-mark names the same record" "$out"
     out=$(CLAUDE_CONFIG_DIR= HOME="$tmp/h" marker_for "$tmp/plain")
     case "$out" in "$tmp/h/.claude/powerup-active/"*) ok "with no CLAUDE_CONFIG_DIR it is under ~/.claude" ;; *) bad "with no CLAUDE_CONFIG_DIR it is under ~/.claude" "$out" ;; esac
+  else
+    echo "skip the record path outside git (no powerup-mark beside the hooks, or the temp directory is inside a git work tree)"
   fi
 
   out=$(printf '{"source":"compact","cwd":"%s"}' "$tmp/repo" | "$self")
