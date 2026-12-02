@@ -1,14 +1,17 @@
 // The four inbox tools, over the core library. Nothing here touches stdio or node:fs, so the
 // tests call the tools with a file layer and a clock of their own.
 
-import { KINDS, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, parkedFor, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
+import { KINDS, configDir, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.3.0' }
+export const SERVER = { name: 'inbox', version: '0.4.0' }
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
 
-const OFF = 'The inbox is off, and nothing was written. It is on when the file ~/.claude/lonic/inbox.md has the line "inbox: on".'
+const off = config =>
+  config === null
+    ? 'The inbox is off, and nothing was written: CLAUDE_CONFIG_DIR is set to a path the inbox cannot use (a relative one, or a network path), so the preference file cannot be found.'
+    : `The inbox is off, and nothing was written. It is on when the file ${prefsPath(config)} has the line "inbox: on".`
 
 const cwd = {
   type: 'string',
@@ -82,11 +85,12 @@ const refuse = reason => reply({ inbox: 'on', refused: reason }, true)
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
- * `home` is the user's home directory, where the preference file is looked for. The clock, the
- * sleep and the id source are the tests' to replace.
- * @param {{ fs: import('../core/index.mjs').WriteAccess, home: string, now?: () => Date, sleep?: (ms: number) => Promise<void>, randomHex?: () => string, pollMs?: number }} deps
+ * `home` is the user's home directory and `config` Claude Code's configuration directory, where
+ * the preference file is looked for (`.claude` under home when not given). The clock, the sleep
+ * and the id source are the tests' to replace.
+ * @param {{ fs: import('../core/index.mjs').WriteAccess, home: string, config?: string | null, now?: () => Date, sleep?: (ms: number) => Promise<void>, randomHex?: () => string, pollMs?: number }} deps
  */
-export function createTools({ fs, home, now = () => new Date(), sleep = defaultSleep, randomHex, pollMs = 2000 }) {
+export function createTools({ fs, home, config = configDir({}, home), now = () => new Date(), sleep = defaultSleep, randomHex, pollMs = 2000 }) {
   // The (store, project, checkout) triples this process has already written to their project
   // file: the preference file can name another store while the server runs. The file is a record
   // of where the user's projects are, so failing to write it fails no call.
@@ -161,8 +165,8 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
       try {
         if (!Object.hasOwn(handlers, name)) return reply({ refused: `there is no tool ${name}` }, true)
         args = args !== null && typeof args === 'object' ? args : {}
-        const prefs = await readPrefs(fs, home)
-        if (!prefs.on) return reply({ inbox: 'off', message: OFF })
+        const prefs = await readPrefs(fs, home, config)
+        if (!prefs.on) return reply({ inbox: 'off', message: off(config) })
         if (typeof args.cwd !== 'string' || !isAbsolute(args.cwd)) {
           return refuse('cwd is required: pass your working directory as an absolute path. Nothing was read or written')
         }

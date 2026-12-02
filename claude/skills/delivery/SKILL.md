@@ -340,7 +340,7 @@ starts — never a batch.
 - **The tracker follows the work, where the user wants it to.** A project may keep each item's
   status in an issue tracker (Jira, GitHub issues, Linear, …) apart from the code and the queue, or
   have none, and a user may prefer to keep it themselves. Which holds is the user's preference, kept
-  at **`~/.claude/lonic/trackers.md`**, one block per project, keyed by the origin remote normalized
+  at **`lonic/trackers.md`** in Claude Code's configuration directory (`$CLAUDE_CONFIG_DIR` where it is set, else `~/.claude`), one block per project, keyed by the origin remote normalized
   to `host/owner/repo` (no scheme, user, port or `.git`; the main checkout's absolute path for a
   repository with no remote), so every worktree and clone of that remote reads the same block. A fork
   is its own project:

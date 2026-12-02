@@ -35,16 +35,26 @@
 # in the broken text, and, where a local merge is gated (no forge, or an unrecognised one), a local
 # merge into the default branch.
 # Fast: no network except on a forge merge. It never denies on its own errors: those are logged to
-# ${GATE_LOG:-$HOME/.claude/hooks/gate.log} and the call is allowed. Never exits 2.
+# ${GATE_LOG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/gate.log} and the call is allowed. Never exits 2.
 # Needs jq. Bash 3.2 compatible. `--self-test` feeds it sample hook JSON.
 set -u
 
-LOG=${GATE_LOG:-$HOME/.claude/hooks/gate.log}
+LOG=${GATE_LOG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/gate.log}
 oops() { { printf '%s gate.sh: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*" >> "$LOG"; } 2>/dev/null; exit 0; }
 deny() {
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}' \
     || oops "jq failed writing a deny"
   exit 0
+}
+
+# The first copy of a skill's script that can run: in the directory given (a marker's skills_dir),
+# in the configuration directory's skills, then in the skills installed beside this hook. Only an
+# absolute directory is a candidate, because every caller changes directory before running it.
+skill_script() { # path below skills/, [a skills directory] → the script's path, or nothing
+  local d
+  for d in "${2:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" "$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/skills"; do
+    case "$d" in /*|[A-Za-z]:[\\/]*) [ -x "$d/$1" ] && { printf '%s\n' "$d/$1"; return; } ;; esac
+  done
 }
 
 # The way through for an action that needs the user. Under a run marker (powerup-auto, queue-run,
@@ -54,17 +64,14 @@ ask_user() { # cwd → "ask the user first" or its out-of-window form
   local gd m sd
   gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) && m="$gd/powerup-active" \
     && [ -f "$m" ] && grep -qxE 'powerup-auto|queue-run|queue-fleet|powerup-fleet' "$m" || { printf 'ask the user first'; return; }
-  sd=$(sed -n 's/^skills_dir=//p' "$m" | head -n 1); [ -x "$sd/powerup/powerup-mark" ] || sd="$HOME/.claude/skills"
-  if (cd "$1" && "$sd/powerup/powerup-mark" in-window >/dev/null 2>&1); then printf 'ask the user first'
+  sd=$(skill_script powerup/powerup-mark "$(sed -n 's/^skills_dir=//p' "$m" | head -n 1)")
+  if [ -n "$sd" ] && (cd "$1" && "$sd" in-window >/dev/null 2>&1); then printf 'ask the user first'
   else printf 'ask the user first, and it is outside the run'"'"'s availability window: park the item (queue-run §1d) and take another'; fi
 }
 
 fleet_bin() {
   if [ -n "${FLEET_BIN:-}" ]; then printf '%s\n' "$FLEET_BIN"; return; fi
-  local d
-  for d in "$HOME/.claude/skills/queue-fleet/fleet" "$(dirname "$0")/../skills/queue-fleet/fleet"; do
-    [ -x "$d" ] && { printf '%s\n' "$d"; return; }
-  done
+  skill_script queue-fleet/fleet
 }
 
 # Quoted strings become Q, so separators and words inside a message never count.
@@ -428,10 +435,7 @@ need_stamp() { # cwd sha what
 
 ledger_bin() {
   if [ -n "${LEDGER_BIN:-}" ]; then printf '%s\n' "$LEDGER_BIN"; return; fi
-  local d
-  for d in "$HOME/.claude/skills/delivery/review-ledger" "$(dirname "$0")/../skills/delivery/review-ledger"; do
-    [ -x "$d" ] && { printf '%s\n' "$d"; return; }
-  done
+  skill_script delivery/review-ledger
 }
 # Where the powerup marker is set, the last review round recorded at the merged head must have had
 # no semantic findings. A ledger error (exit 2, or no tool) is logged and allowed, like every error here.
@@ -725,7 +729,7 @@ EOF
   run() { # dir command [VAR=val...]
     local d=$1 c=$2; shift 2
     jq -n --arg c "$c" --arg d "$d" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' \
-      | env PATH="$tmp/bin:$PATH" FLEET_BIN="$tmp/fakefleet" LEDGER_BIN="${LEDGER:-}" HOME="$tmp/home" GH_HEAD=$SHA GH_CHECKS="$GREEN" "$@" bash "$self"
+      | env PATH="$tmp/bin:$PATH" FLEET_BIN="$tmp/fakefleet" LEDGER_BIN="${LEDGER:-}" HOME="$tmp/home" CLAUDE_CONFIG_DIR="$tmp/home/.claude" GH_HEAD=$SHA GH_CHECKS="$GREEN" "$@" bash "$self"
   }
   # A deny is exactly one JSON document: two concatenated ones are not a valid hook answer.
   denies() { local name=$1 want=$2; shift 2; out=$(run "$@"); if [ "$(printf '%s' "$out" | jq -s length 2>/dev/null)" = 1 ] && printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1 && printf '%s' "$out" | grep -q -- "$want"; then echo "ok   $name"; else echo "FAIL $name: ${out:-<allowed>}"; fails=$((fails + 1)); fi; }

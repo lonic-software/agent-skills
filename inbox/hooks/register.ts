@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { ID_RE, dirname, homeDir, join, layout, locate, readPrefs, realDir, scan, workView } from '../core/index.mjs'
+import { ID_RE, configDir, dirname, homeDir, join, layout, locate, readPrefs, realDir, scan, workView } from '../core/index.mjs'
 import type { ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
@@ -78,7 +78,7 @@ async function place($: EngineInterface, fs: ReadAccess): Promise<Where | null> 
     platform === 'windows' ? 'windows' : platform === 'macos' || platform === 'linux' || platform === 'wsl' ? 'posix' : undefined,
   )
   if (home === null) return null
-  const prefs = await readPrefs(fs, home)
+  const prefs = await readPrefs(fs, home, configDir({ CLAUDE_CONFIG_DIR: await $.env.get('CLAUDE_CONFIG_DIR') }, home))
   if (!prefs.on) return null
   const storeDir = await realDir(fs, prefs.store)
   return { storeDir, sessions: layout(storeDir).sessions }

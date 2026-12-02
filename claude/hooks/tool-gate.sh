@@ -15,12 +15,12 @@
 #                     which come from the fleet's run.json or, for a solo run, `powerup-mark window`.
 #
 # It never denies on its own errors (a missing jq, tetel or ledger script, a ledger it cannot read):
-# those are logged to ${GATE_LOG:-$HOME/.claude/hooks/gate.log} and the call is allowed. A window
+# those are logged to ${GATE_LOG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/gate.log} and the call is allowed. A window
 # rule that cannot be read is not such an error: the question is denied, naming the rule.
 # Bash 3.2 compatible. `--self-test` feeds it sample hook JSON.
 set -u
 
-LOG=${GATE_LOG:-$HOME/.claude/hooks/gate.log}
+LOG=${GATE_LOG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/gate.log}
 log() { { printf '%s tool-gate.sh: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*" >> "$LOG"; } 2>/dev/null; }
 oops() { log "$*"; exit 0; }
 deny() {
@@ -33,15 +33,21 @@ marker() { # cwd → the marker path when it exists
   local gd; gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) || return 1
   [ -f "$gd/powerup-active" ] && printf '%s\n' "$gd/powerup-active"
 }
-skills_dir() { # marker → its skills dir, else the installed one
-  local d; d=$(sed -n 's/^skills_dir=//p' "$1" | head -n 1)
-  [ -d "$d" ] || d="$HOME/.claude/skills"
-  printf '%s\n' "$d"
+skill_script() { # marker, a script's path below skills/ → the first copy that can run: the marker's
+  # skills, the configuration directory's, the ones installed beside this hook. With none, the
+  # configuration directory's path, for the log line.
+  local d
+  for d in "$(sed -n 's/^skills_dir=//p' "$1" | head -n 1)" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" \
+           "$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/skills"; do
+    # A relative directory would be lost at the callers' cd, so only an absolute one is a candidate.
+    case "$d" in /*|[A-Za-z]:[\\/]*) [ -x "$d/$2" ] && { printf '%s\n' "$d/$2"; return; } ;; esac
+  done
+  printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/$2"
 }
 
 gate_render() { # cwd marker workspace
-  local sd ledger memo out st
-  sd=$(skills_dir "$2"); ledger="$sd/design-doc/design-ledger"
+  local ledger memo out st
+  ledger=$(skill_script "$2" design-doc/design-ledger)
   [ -x "$ledger" ] || oops "no design-ledger at $ledger; render of $3 not gated"
   command -v "${TETEL_BIN:-tetel}" >/dev/null 2>&1 || oops "tetel not on PATH; render of $3 not gated"
   memo=$(cd "$1" && "${TETEL_BIN:-tetel}" render --workspace "$3" 2>/dev/null) || oops "tetel render --workspace $3 failed; not gated"
@@ -61,8 +67,8 @@ gate_agent() { # cwd marker subagent_type
     lonic-grounder) step=ground ;;
     *) exit 0 ;;
   esac
-  local sd ledger out st
-  sd=$(skills_dir "$2"); ledger="$sd/design-doc/design-ledger"
+  local ledger out st
+  ledger=$(skill_script "$2" design-doc/design-ledger)
   [ -x "$ledger" ] || oops "no design-ledger at $ledger; $3 not gated"
   out=$(cd "$1" && "$ledger" gate "$step" 2>&1); st=$?
   case "$st" in
@@ -79,8 +85,8 @@ gate_ask() { # cwd marker
   # a fleet's run.json or the marker's resolved line records.
   local gcd; gcd=$(cd "$1" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   grep -qx 'params=resolved' "$2" || { [ -n "$gcd" ] && [ -f "$gcd/fleet/run.json" ]; } || exit 0
-  local sd pm out st
-  sd=$(skills_dir "$2"); pm="$sd/powerup/powerup-mark"
+  local pm out st
+  pm=$(skill_script "$2" powerup/powerup-mark)
   [ -x "$pm" ] || oops "no powerup-mark at $pm; AskUserQuestion not window-gated"
   out=$(cd "$1" && "$pm" in-window 2>&1); st=$?
   case "$st" in
@@ -124,7 +130,7 @@ self_test() {
   memo() { printf '## Modification targets\n\n| target | censused by |\n|---|---|\n'; local t; for t in "$@"; do printf '| `%s` | F1 |\n' "$t"; done
            printf '\n## Evidence ledger\n\n| ID | Proposition | Status |\n|---|---|---|\n| C1 | short | open |\n\n## Facts\n'; }
   hook() { # tool json-input-fields → hook output
-    printf '{"tool_name":"%s","cwd":"%s","tool_input":%s}' "$1" "$tmp/r" "$2" | bash "$self"
+    printf '{"tool_name":"%s","cwd":"%s","tool_input":%s}' "$1" "$tmp/r" "$2" | CLAUDE_CONFIG_DIR="$tmp/cfg" bash "$self"
   }
   check() { # name want(deny|allow) text tool input
     local name=$1 want=$2 text=$3; out=$(hook "$4" "$5")

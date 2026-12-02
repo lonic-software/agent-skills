@@ -478,3 +478,31 @@ test('a store: change while the server runs writes the project file in the new s
   assert.equal((await s.tools('mine', { cwd: s.work })).isError, false)
   assert.equal(existsSync(join(second, 'projects', name)), true, 'the new store has no project file')
 })
+
+test('with a configuration directory given, the preference file and the default store are there and not under ~/.claude', async () => {
+  const s = setup({ prefs: 'inbox: off\n' })
+  const config = join(s.home, '.claude-work')
+  const tools = toolsFor(s.home, { config })
+  const off = await tools('post', { cwd: s.work, kind: 'question', title: 't', body: 'b' })
+  assert.equal(off.inbox, 'off')
+  assert.ok(off.message.includes(join(config, 'lonic', 'inbox.md')), off.message)
+
+  mkdirSync(join(config, 'lonic'), { recursive: true })
+  writeFileSync(join(config, 'lonic', 'inbox.md'), 'inbox: on\n')
+  const posted = await tools('post', { cwd: s.work, kind: 'question', title: 't', body: 'b' })
+  assert.equal(existsSync(join(config, 'lonic', 'inbox', 'entries', `${posted.id}.md`)), true)
+  assert.equal(existsSync(s.store), false)
+  // The other profile's tools, with no directory given, still read ~/.claude and stay off.
+  assert.equal((await s.tools('mine', { cwd: s.work })).inbox, 'off')
+})
+
+test('with a configuration directory that cannot be told, every tool answers off, says why, and reads no preference file', async () => {
+  const s = setup({ prefs: 'inbox: on\n' })
+  const tools = toolsFor(s.home, { config: null })
+  for (const name of NAMES) {
+    const r = await tools(name, { cwd: s.work, kind: 'question', title: 't', body: 'b', id: 'x', text: 't' })
+    assert.equal(r.inbox, 'off', name)
+    assert.match(r.message, /CLAUDE_CONFIG_DIR is set to a path the inbox cannot use/, name)
+  }
+  assert.equal(existsSync(s.store), false)
+})

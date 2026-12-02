@@ -6,11 +6,11 @@ disable-model-invocation: true
 # Consult mode
 
 **When this skill is enabled, open your response by telling the user, in 1–2 sentences:**
-Consult is on — a read-only advisor (your preferred model, per `~/.claude/lonic/advisor.md`) is
+Consult is on — a read-only advisor (your preferred model, per `lonic/advisor.md` in the Claude Code configuration directory) is
 available for design decisions, debugging strategy, and adversarial review; I'll consult it at
 high-leverage moments and stay on the cheaper model for the work.
 
-For the rest of this session, you have access to a more capable model as a consultant: a read-only `lonic-advisor-<tier>` agent whose model comes from `~/.claude/lonic/advisor.md`. Start at `lonic-advisor-medium`; the tier table under *Cost discipline* says when to drop to low or escalate. You remain the executor — all edits, tests, and integration stay with you. The advisor exists to upgrade your *judgment* at the few moments where judgment is the bottleneck.
+For the rest of this session, you have access to a more capable model as a consultant: a read-only `lonic-advisor-<tier>` agent whose model comes from the advisor preference file (*Advisor model & effort preference*, below). Start at `lonic-advisor-medium`; the tier table under *Cost discipline* says when to drop to low or escalate. You remain the executor — all edits, tests, and integration stay with you. The advisor exists to upgrade your *judgment* at the few moments where judgment is the bottleneck.
 
 ## When to consult
 
@@ -59,7 +59,7 @@ also correctness-critical.
 ## Advisor model & effort preference
 
 The advisor's **model** and **default effort** are not hardcoded — they are a user preference,
-stored at **`~/.claude/lonic/advisor.md`** as simple human-editable fields:
+stored at **`lonic/advisor.md`** in Claude Code's configuration directory (`$CLAUDE_CONFIG_DIR` where it is set, else `~/.claude`), as simple human-editable fields. Find the directory with `echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"`; a user may run several profiles, each with its own preferences, so never assume `~/.claude`:
 
 ```
 model: fable

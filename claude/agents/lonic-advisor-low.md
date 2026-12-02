@@ -7,7 +7,7 @@ tools: Read, Grep, Glob, Bash, mcp__tetel__query, mcp__tetel__check, mcp__tetel_
 ---
 
 Nominal default model is `fable`; the consult skill overrides it per the user's preference file
-at `~/.claude/lonic/advisor.md` — see that skill's advisor-preference doctrine before assuming
+at `lonic/advisor.md` in the Claude Code configuration directory — see that skill's advisor-preference doctrine before assuming
 this agent actually runs on Fable.
 
 You are the cheapest advisor tier, for **narrow, well-posed questions with a checkable answer**: what

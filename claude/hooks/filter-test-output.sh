@@ -22,7 +22,9 @@ pass() { echo '{}'; exit 0; }
 [[ "$cmd" == *"<<"* ]] && pass                    # heredocs: leave alone
 echo "$cmd" | grep -qE '(^|[;&[:space:]])((npx|pnpm|yarn|bunx)[[:space:]]+)?(vitest|jest)([[:space:];&]|$)|npm[[:space:]]+(run[[:space:]]+)?test|(^|[;&[:space:]])pytest([[:space:];&]|$)|go[[:space:]]+test' || pass
 
-summary="$HOME/.claude/hooks/test-output-summary.sh"
+# The summary script is installed beside this one, whichever configuration directory that is.
+summary="$(cd "$(dirname "$0")" && pwd)/test-output-summary.sh"
+[ -f "$summary" ] || pass
 wrapped="__t=\$(mktemp); { ${cmd}
 } >\"\$__t\" 2>&1; __rc=\$?; bash \"$summary\" \"\$__t\"; rm -f \"\$__t\"; (exit \$__rc)"
 

@@ -5,13 +5,14 @@
 
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline'
-import { homeDir } from '../core/index.mjs'
+import { configDir, homeDir } from '../core/index.mjs'
 import { nodeFs } from './node-fs.mjs'
 import { SERVER, TOOLS, createTools } from './tools.mjs'
 
-// The mod finds the home directory with the same function, so both read one preference file.
+// The mod finds the home and configuration directories with the same functions, so both read one
+// preference file.
 const home = homeDir({ HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }, process.platform === 'win32' ? 'windows' : 'posix') ?? homedir()
-const tools = createTools({ fs: nodeFs, home })
+const tools = createTools({ fs: nodeFs, home, config: configDir({ CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR }, home) })
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
 
 // Calls in flight, by request id, so a cancelled `wait` stops polling.

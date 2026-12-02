@@ -35,7 +35,7 @@ marker_path() {
   else
     local key
     key=$(printf '%s' "$dir" | tr -c 'A-Za-z0-9._-' '_')
-    printf '%s/.claude/powerup-active/%s\n' "$HOME" "$key"
+    printf '%s/powerup-active/%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$key"
   fi
 }
 

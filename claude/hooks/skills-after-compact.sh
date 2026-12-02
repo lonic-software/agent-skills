@@ -24,7 +24,7 @@ marker_for() { # cwd -> marker path (must match powerup-mark's marker_path)
     printf '%s/powerup-active\n' "$gd"
   else
     key=$(printf '%s' "$dir" | tr -c 'A-Za-z0-9._-' '_')
-    printf '%s/.claude/powerup-active/%s\n' "$HOME" "$key"
+    printf '%s/powerup-active/%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$key"
   fi
 }
 
@@ -94,6 +94,19 @@ self_test() {
   printf 'skills_dir=%s\npowerup-auto\n' "$tmp/skills" > "$m"
   ok() { echo "ok   $1"; }
   bad() { echo "FAIL $1"; printf '%s\n' "${2:-}" | sed 's/^/     /'; fails=$((fails + 1)); }
+
+  # Outside a git work tree the record is in the configuration directory, and powerup-mark agrees.
+  local mark; mark="$(dirname "$self")/../skills/powerup/powerup-mark"
+  mkdir -p "$tmp/plain"
+  if [ -x "$mark" ] && ! (cd "$tmp/plain" && git rev-parse --git-dir >/dev/null 2>&1); then
+    out=$(CLAUDE_CONFIG_DIR="$tmp/cfg" marker_for "$tmp/plain")
+    case "$out" in "$tmp/cfg/powerup-active/"*) ok "outside git, the record is under CLAUDE_CONFIG_DIR" ;; *) bad "outside git, the record is under CLAUDE_CONFIG_DIR" "$out" ;; esac
+    [ "$out" = "$(CLAUDE_CONFIG_DIR="$tmp/cfg" "$mark" path "$tmp/plain")" ] && ok "powerup-mark names the same record" || bad "powerup-mark names the same record" "$out"
+    out=$(CLAUDE_CONFIG_DIR= HOME="$tmp/h" marker_for "$tmp/plain")
+    case "$out" in "$tmp/h/.claude/powerup-active/"*) ok "with no CLAUDE_CONFIG_DIR it is under ~/.claude" ;; *) bad "with no CLAUDE_CONFIG_DIR it is under ~/.claude" "$out" ;; esac
+  else
+    echo "skip the record path outside git (no powerup-mark beside the hooks, or the temp directory is inside a git work tree)"
+  fi
 
   out=$(printf '{"source":"compact","cwd":"%s"}' "$tmp/repo" | "$self")
   if printf '%s' "$out" | jq -e '.hookSpecificOutput.hookEventName == "SessionStart"' >/dev/null 2>&1 \

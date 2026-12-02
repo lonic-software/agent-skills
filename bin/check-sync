@@ -42,14 +42,14 @@ case "$tool" in
     src_agents="$repo_root/claude/agents"
     src_hooks="$repo_root/claude/hooks"
     src_mods="$repo_root/claude/mods"
-    dst_skills="$HOME/.claude/skills"
-    dst_agents="$HOME/.claude/agents"
-    dst_hooks="$HOME/.claude/hooks"
+    dst_skills="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+    dst_agents="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents"
+    dst_hooks="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks"
     # Not an install target: mods install as plugins from the repo's `lonic`
     # marketplace. This is where they are developed, and is compared only if
     # present — per plugin, since a dev marketplace file of its own here is not
     # one of the repo's.
-    dst_mods="$HOME/.claude/mods"
+    dst_mods="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/mods"
     ;;
   *)
     die "unknown tool '$tool' (only 'claude' is supported today)"

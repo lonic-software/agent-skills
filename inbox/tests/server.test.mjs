@@ -12,8 +12,14 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const MAIN = join(here, '..', 'server', 'main.mjs')
 
-function start(home) {
-  const child = spawn(process.execPath, [MAIN], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'inherit'] })
+// The run's own CLAUDE_CONFIG_DIR is not the test's: a test names one or has none.
+function envFor(home, config) {
+  const { CLAUDE_CONFIG_DIR: _own, ...inherited } = process.env
+  return { ...inherited, HOME: home, USERPROFILE: home, ...(config === undefined ? {} : { CLAUDE_CONFIG_DIR: config }) }
+}
+
+function start(home, config) {
+  const child = spawn(process.execPath, [MAIN], { env: envFor(home, config), stdio: ['pipe', 'pipe', 'inherit'] })
   const waiting = new Map()
   createInterface({ input: child.stdout }).on('line', line => {
     const m = JSON.parse(line)
@@ -37,7 +43,7 @@ test('the server lists four tools, each requiring cwd, and is off without the pr
   const server = start(home)
   try {
     const init = await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } })
-    assert.deepEqual(init.result, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'inbox', version: '0.3.0' } })
+    assert.deepEqual(init.result, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'inbox', version: '0.4.0' } })
     const { tools } = (await server.request('tools/list', {})).result
     assert.deepEqual(tools.map(t => t.name), ['post', 'answer', 'mine', 'wait'])
     for (const tool of tools) assert.ok(tool.inputSchema.required.includes('cwd'), `${tool.name} does not require cwd`)
@@ -72,7 +78,7 @@ test('a call in flight when the client goes away still finishes and is answered;
   writeFileSync(join(home, '.claude', 'lonic', 'inbox.md'), 'inbox: on\n')
   const work = join(home, 'work')
   mkdirSync(work)
-  const child = spawn(process.execPath, [MAIN], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, [MAIN], { env: envFor(home), stdio: ['pipe', 'pipe', 'inherit'] })
   const lines = []
   createInterface({ input: child.stdout }).on('line', line => lines.push(JSON.parse(line)))
   const post = { name: 'post', arguments: { cwd: work, kind: 'report', title: 't', body: 'b' } }
@@ -96,7 +102,7 @@ test('a call in flight when the client goes away still finishes and is answered;
 
 test('each kind of line gets the reply the protocol gives it, or none', async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-server-')))
-  const child = spawn(process.execPath, [MAIN], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, [MAIN], { env: envFor(home), stdio: ['pipe', 'pipe', 'inherit'] })
   const lines = []
   createInterface({ input: child.stdout }).on('line', line => lines.push(JSON.parse(line)))
   const error = (id, code) => ({ id, code })
@@ -125,4 +131,41 @@ test('each kind of line gets the reply the protocol gives it, or none', async ()
     ROWS.map(([, reply]) => reply).filter(reply => reply !== null),
   )
   assert.deepEqual(lines.at(-1), { jsonrpc: '2.0', id: 's', result: {} })
+})
+
+test('the server reads the preference file of the configuration directory CLAUDE_CONFIG_DIR names', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-server-')))
+  const config = join(home, '.claude-work')
+  mkdirSync(join(home, '.claude', 'lonic'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'lonic', 'inbox.md'), 'inbox: on\n')
+  const work = join(home, 'work')
+  mkdirSync(work)
+  const server = start(home, config)
+  try {
+    assert.equal((await server.call('post', { cwd: work, kind: 'question', title: 't', body: 'b' })).inbox, 'off')
+    mkdirSync(join(config, 'lonic'), { recursive: true })
+    writeFileSync(join(config, 'lonic', 'inbox.md'), 'inbox: on\n')
+    const posted = await server.call('post', { cwd: work, kind: 'question', title: 't', body: 'b' })
+    assert.equal(existsSync(join(config, 'lonic', 'inbox', 'entries', `${posted.id}.md`)), true)
+    assert.equal(existsSync(join(home, '.claude', 'lonic', 'inbox')), false)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('with a CLAUDE_CONFIG_DIR that is not absolute the server is off and does not fall back to ~/.claude', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-server-')))
+  mkdirSync(join(home, '.claude', 'lonic'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'lonic', 'inbox.md'), 'inbox: on\n')
+  const work = join(home, 'work')
+  mkdirSync(work)
+  const server = start(home, '.claude-work')
+  try {
+    const reply = await server.call('post', { cwd: work, kind: 'question', title: 't', body: 'b' })
+    assert.equal(reply.inbox, 'off')
+    assert.match(reply.message, /cannot use/)
+    assert.equal(existsSync(join(home, '.claude', 'lonic', 'inbox')), false)
+  } finally {
+    await server.stop()
+  }
 })
