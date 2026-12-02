@@ -153,8 +153,9 @@ function record($: EngineInterface, text: string): Promise<void> {
       kept = readTyped(await $.fs.read(path), id) ?? []
     } catch {
       // A read rejects for a missing file and for one it could not read. Only the first starts
-      // anew; a question about the file that fails too leaves the file alone.
-      kept = (await $.fs.exists(path)) ? null : []
+      // anew; a listing that fails too leaves the file alone.
+      const name = typedPath(registryName(id))
+      kept = (await $.fs.list(where.sessions)).some(entry => entry.name === name) ? null : []
     }
     if (kept === null) return
     await $.fs.write(path, `${JSON.stringify({ id, typed: [...kept, text].slice(-TYPED_KEEP) })}\n`)

@@ -11,7 +11,7 @@ import type { DeskKind, Kind, Status } from '../core/index.mjs'
 let activity = 0
 
 /** Every call into the engine that the world below answers for the mod. */
-type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.exists' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every'
+type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every'
 
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
@@ -158,10 +158,6 @@ function world(on: On, options: Options) {
     if (isEntries && w.held.entries !== undefined) await w.held.entries
     activity += 1
     return { value } as never
-  })
-  on('fs.exists', async ($, e) => {
-    called('fs.exists')
-    return { value: files.has(canon(e.path)) || dirs.has(canon(e.path)) }
   })
   on('fs.stat', async ($, e) => {
     called('fs.stat')
@@ -868,8 +864,6 @@ const FAILURES: Record<Call, Outcome> = {
   'session.info': off,
   'env.get': off,
   'fs.read': off,
-  // Asked only about a prompts file that could not be read, which no step here has.
-  'fs.exists': fine,
   // The store cannot be listed: no entries to count, and no registry files to nudge.
   'fs.list': { status: undefined, nudged: false, registered: true, swept: false },
   // No path can be looked at. `.sessions` is not seen, so nothing is registered; `.git` is not
