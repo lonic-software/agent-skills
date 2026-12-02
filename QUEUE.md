@@ -14,7 +14,8 @@ first in importance and that the panel comes last; the rest of the order is not 
 
 - [ ] **1. The front desk as mediator.** The front desk is the one place the user talks to every
   other session through. It was split into parts on 2026-12-02, each with its own design and pull
-  request. A part is ticked when its pull request merges, and item 1 is ticked when its last part is.
+  request. A part is ticked when its pull request merges, and item 1 is ticked when its last
+  part is.
   - [ ] **1a. Asking for status.** "How is project X doing" makes the front desk ask that project's
     session for a status report and relay the reply, instead of reading the repository itself.
     Designed and implemented in pull request #32, which also adds the design memo
