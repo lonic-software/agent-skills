@@ -4,7 +4,7 @@
     "name": "kolonicsmate"
   },
   "metadata": {
-    "description": "Claude Code plugins from lonic-software/agent-skills: the powerup workflow skills, plus session handoffs and cost accounting for long, disciplined runs."
+    "description": "Claude Code plugins from lonic-software/agent-skills: the powerup workflow skills, plus session handoffs, cost accounting and an inbox for long, disciplined runs."
   },
   "plugins": [
     {
@@ -21,6 +21,11 @@
       "name": "cost-log",
       "source": "./claude/mods/cost-log",
       "description": "Records each turn's token usage per agent and reports cost-equivalents, heavy turns and cache rebuilds (/cost-log, cost_log tool)."
+    },
+    {
+      "name": "inbox",
+      "source": "./inbox",
+      "description": "One inbox between agent sessions and the user: sessions post questions, owed actions and reports through an MCP server (post, answer, mine, wait), and the user answers them in one front desk session. Off until ~/.claude/lonic/inbox.md says `inbox: on`."
     }
   ]
 }

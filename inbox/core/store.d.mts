@@ -1,0 +1,108 @@
+import type { Entry, Kind, Status } from './entry.mjs'
+import type { Place } from './project.mjs'
+
+export interface FileInfo {
+  name: string
+  kind: 'file' | 'dir' | 'other'
+}
+/** What reading the store needs. Nothing here rejects for a path that is not there. */
+export interface ReadAccess {
+  /** The file's text, or null when there is no such file. */
+  read(path: string): Promise<string | null>
+  /** The directory's names, or [] when there is no such directory. */
+  list(dir: string): Promise<FileInfo[]>
+  /** Null when there is nothing at the path. */
+  stat(path: string): Promise<{ kind: FileInfo['kind']; mtimeMs: number } | null>
+  /** Where the path really lands, or null when it leads nowhere. Optional. */
+  realpath?(path: string): Promise<string | null>
+}
+/** What changing the store needs; only the server has it. */
+export interface WriteAccess extends ReadAccess {
+  /** Creates the directory and its parents; no error when it exists. */
+  mkdir(dir: string): Promise<void>
+  write(path: string, text: string): Promise<void>
+  /** Creates the file only if nothing is at the path; false when something is. */
+  create(path: string, text: string): Promise<boolean>
+  /** Moves a file in one step, replacing a file at `to`. */
+  rename(from: string, to: string): Promise<void>
+  /** No error when there is nothing at the path. */
+  remove(path: string): Promise<void>
+}
+
+export const STALE_LOCK_MS: number
+export const FRONT_DESK_NOTE: string
+export interface Layout {
+  dir: string
+  entries: string
+  done: string
+  projects: string
+  sessions: string
+  locks: string
+  tmp: string
+}
+export function layout(dir: string): Layout
+export function ensureStore(fs: WriteAccess, dir: string): Promise<void>
+
+export interface Scanned {
+  /** Every open or answered entry. */
+  entries: Entry[]
+  /** Every other `.md` file in `entries/`, with why it is not an entry. */
+  unreadable: { path: string; reason: string }[]
+}
+export function scan(fs: ReadAccess, dir: string): Promise<Scanned>
+
+/** An entry as a tool returns it; `answered` and `answer` only when it is answered. */
+export interface Presented {
+  id: string
+  kind: Kind
+  status: Status
+  title: string
+  item?: string
+  ref?: string
+  project: string
+  dir: string
+  created: string
+  body: string
+  answered?: string
+  answer?: string
+}
+export function present(entry: Entry): Presented
+export interface FrontDeskView {
+  open: Record<string, Presented[]>
+  waiting: number
+  unreadable: Scanned['unreadable']
+}
+export function frontDeskView(scanned: Scanned): FrontDeskView
+export interface WorkView {
+  answered: Presented[]
+  open: Presented[]
+  elsewhere: { answered: Presented[]; open: Presented[] }
+}
+export function workView(scanned: Scanned, who: Place): WorkView
+export type Who = { role: 'front-desk' } | ({ role: 'work' } & Place)
+/** The (id, status) pairs behind what `mine` returns to this caller. */
+export function statusPairs(scanned: Scanned, who: Who): Map<string, Status>
+
+/** What changed since `before`, and the pairs to compare the next scan with. */
+export function pairChanges(
+  before: Map<string, Status>,
+  scanned: Scanned,
+  who: Who,
+): { changes: { id: string; status: Status }[]; pairs: Map<string, Status> }
+
+export type Outcome = { entry: Entry; refused?: undefined } | { refused: string; entry?: undefined }
+export interface Store {
+  post(args: { who: Place; kind: Kind; title: string; body?: string; item?: string; ref?: string }): Promise<Outcome>
+  answer(args: { id: string; text?: string }): Promise<Outcome>
+  ack(args: { id: string; who: Place; item?: string; take?: boolean }): Promise<Outcome>
+  /** False, and nothing written, while another call holds the project file's lock, or for a path that is not one line. */
+  touchProject(place: Place): Promise<boolean>
+}
+export function createStore(deps: {
+  fs: WriteAccess
+  dir: string
+  now?: () => Date
+  /** Four lower-case hex digits. */
+  randomHex?: () => string
+  sleep?: (ms: number) => Promise<void>
+}): Store
