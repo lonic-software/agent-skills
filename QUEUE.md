@@ -14,7 +14,7 @@ first in importance and that the panel comes last; the rest of the order is not 
 
 - [ ] **1. The front desk as mediator.** The front desk is the one place the user talks to every
   other session through. It was split into parts on 2026-12-02, each with its own design and pull
-  request. A part is ticked when its pull request merges, and the item with its last part.
+  request. A part is ticked when its pull request merges, and item 1 is ticked when its last part is.
   - [ ] **1a. Asking for status.** "How is project X doing" makes the front desk ask that project's
     session for a status report and relay the reply, instead of reading the repository itself.
     Designed and implemented in pull request #32, which also adds the design memo
@@ -24,9 +24,9 @@ first in importance and that the panel comes last; the rest of the order is not 
     request carries none. Not designed.
   - [ ] **1c. Speaking up.** When an entry arrives, the front desk tells the user without being
     asked to watch (narrowed on 2026-12-02 to entries that need the user, see below). This was cut
-    from slice 2 (design memo
-    `docs/design/2026-12-01-inbox.md`, version 8) because the design did not say who owns the mod's
-    memory when a session ends, clears, resumes or reloads. Not designed.
+    from slice 2 (design memo `docs/design/2026-12-01-inbox.md`, version 8) because the design did
+    not say who owns the mod's memory when a session ends, clears, resumes or reloads. Not
+    designed.
   - [ ] **1d. Managing sessions.** Starting a session in a known project and resuming one that
     stopped (the store already lists each project's checkouts). Not designed.
   - [ ] **1e. A session says where it stopped.** A session that finishes or stops to wait for the
