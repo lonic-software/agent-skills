@@ -47,9 +47,6 @@ deny() {
   exit 0
 }
 
-# The way through for an action that needs the user. Under a run marker (powerup-auto, queue-run,
-# queue-fleet, powerup-fleet) outside the run's availability windows, nothing waits on the user:
-# the item is parked instead (queue-run §1d). powerup-mark in-window owns the window rules.
 # The first copy of a skill's script that can run: in the directory given (a marker's skills_dir),
 # in the configuration directory's skills, then in the skills installed beside this hook. Only an
 # absolute directory is a candidate, because every caller changes directory before running it.
@@ -60,6 +57,9 @@ skill_script() { # path below skills/, [a skills directory] → the script's pat
   done
 }
 
+# The way through for an action that needs the user. Under a run marker (powerup-auto, queue-run,
+# queue-fleet, powerup-fleet) outside the run's availability windows, nothing waits on the user:
+# the item is parked instead (queue-run §1d). powerup-mark in-window owns the window rules.
 ask_user() { # cwd → "ask the user first" or its out-of-window form
   local gd m sd
   gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) && m="$gd/powerup-active" \
