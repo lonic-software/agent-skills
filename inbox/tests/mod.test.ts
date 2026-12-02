@@ -11,7 +11,7 @@ import type { DeskKind, Kind, Status } from '../core/index.mjs'
 let activity = 0
 
 /** Every call into the engine that the world below answers for the mod. */
-type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every'
+type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every' | 'clock.sleep' | 'tool.register' | 'process.run'
 
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
@@ -54,17 +54,20 @@ function world(on: On, options: Options) {
     return text === undefined ? undefined : JSON.parse(text)
   }
   /** Each of the mod's calls into the engine passes here on its way to its answer. */
+  const stall = async (call: Call) => {
+    if (w.stalled?.call === call) await w.stalled.until
+  }
   function called(call: Call) {
     activity += 1
     if (w.rejecting !== call) return
     w.failed += 1
     throw new Error(`${call} failed`)
   }
-  /** The kit's clock answers `clock.every`; an event has one answer, so this goes in front of it. */
+  /** The kit's clock answers `clock.every` and `clock.sleep`; an event has one answer, so this goes in front of it. */
   const onClock = ((name: string, ...rest: unknown[]) => {
     const answer = rest.pop() as (...args: unknown[]) => unknown
     const through = (...args: unknown[]) => {
-      if (name === 'clock.every') called('clock.every')
+      if (name === 'clock.every' || name === 'clock.sleep') called(name)
       return answer(...args)
     }
     return (on as unknown as (name: string, ...rest: unknown[]) => unknown)(name, ...rest, through)
@@ -79,8 +82,10 @@ function world(on: On, options: Options) {
     reads: [] as string[],
     /** How many times the store's entries were listed: once per scan that got that far. */
     listings: 0,
+    /** Every call of this kind waits until the promise settles: a read that does not answer. */
+    stalled: undefined as { call: Call; until: Promise<void> } | undefined,
     /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, the next write, or every listing of the entries. */
-    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void> },
+    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void>; register?: Promise<void> },
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
     /** A file that is there and cannot be read. */
@@ -97,6 +102,14 @@ function world(on: On, options: Options) {
     /** What a hook beneath the mod does with a prompt: left unset, it enters as it arrived. */
     entering: undefined as undefined | ((text: string) => { text: string } | { drop: string }),
     status: undefined as string | undefined,
+    /** Every tool the mod declared, as it declared it. */
+    tools: [] as { name: string; description: string; inputSchema?: unknown; isDeferred?: unknown }[],
+    /** Every program the mod ran: its argument vector and what was passed beside it. */
+    runs: [] as { argv: readonly string[]; init: unknown }[],
+    /** What a program the mod runs answers. */
+    ran: { exitCode: 0, stdout: 'backgrounded · d1a97790 (idle — send a prompt to start)\n', stderr: '' },
+    /** The verdict beneath the mod's permission hook: the engine's own, from rules and mode. */
+    beneath: { decision: 'ask' } as { decision: 'allow' | 'ask' | 'deny'; reason?: string; rule?: string },
     reply: {} as Record<string, unknown>,
     cwds: [] as unknown[],
     mkdir,
@@ -123,8 +136,9 @@ function world(on: On, options: Options) {
     },
   }
   const env: Record<string, string> = options.env ?? { HOME }
-  on('env.get', ($, e) => {
+  on('env.get', async ($, e) => {
     called('env.get')
+    await stall('env.get')
     return { value: env[e.name] }
   })
   file(PREFS, `inbox: on\nstore: ${options.store ?? '/store'}\n`)
@@ -132,6 +146,7 @@ function world(on: On, options: Options) {
 
   on('fs.read', async ($, e) => {
     called('fs.read')
+    await stall('fs.read')
     w.reads.push(e.path)
     if (e.path === PREFS && w.held.prefs !== undefined) {
       const gate = w.held.prefs
@@ -161,6 +176,7 @@ function world(on: On, options: Options) {
   })
   on('fs.stat', async ($, e) => {
     called('fs.stat')
+    await stall('fs.stat')
     const path = canon(e.path)
     if (path === '/store/.sessions' && w.held.sessions !== undefined) {
       const gate = w.held.sessions
@@ -193,12 +209,14 @@ function world(on: On, options: Options) {
     called('session.id')
     return { value: w.id }
   })
-  on('session.cwd', () => {
+  on('session.cwd', async () => {
     called('session.cwd')
+    await stall('session.cwd')
     return { value: options.cwd }
   })
-  on('session.info', () => {
+  on('session.info', async () => {
     called('session.info')
+    await stall('session.info')
     return { value: (options.platform === null ? {} : { platform: options.platform ?? 'macos' }) as never }
   })
   on('session.start', ($, e) => ({ cwd: options.cwd }) as never)
@@ -225,6 +243,23 @@ function world(on: On, options: Options) {
     w.status = e.text
     return { value: undefined }
   })
+  on('tool.register', async ($, e) => {
+    called('tool.register')
+    await stall('tool.register')
+    if (w.held.register !== undefined) await w.held.register
+    w.tools.push(e)
+    // The kit takes plain data only, and the engine raises no event for a `dispose()`: so that
+    // the mod takes a tool off again when it comes back under another name is not seen here.
+    return { value: { tool: 'mcp__inbox__start' } } as never
+  })
+  on('process.run', ($, e) => {
+    w.runs.push({ argv: e.argv, init: e.init })
+    called('process.run')
+    return { value: { ...w.ran, isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('tool.check', { tool: 'mcp__inbox__start' }, () => w.beneath as never)
+  // No tool beneath the mod serves `start`: a call the mod does not answer reads as this.
+  on('tool.run', { tool: 'mcp__inbox__start' }, () => ({ deny: 'nothing beneath the mod serves this tool' }) as never)
   on('tool.call', { tool: /^mcp__plugin_inbox_inbox__/ }, ($, e) => {
     w.cwds.push((e as { cwd?: unknown }).cwd)
     return { result: [], text: JSON.stringify(w.reply) } as never
@@ -960,7 +995,9 @@ test('a registry write that fails or hangs holds back neither the count nor the 
 
 // Clause 22: what the mod does when a call into the engine fails, every time it is made (C35).
 // `swept` is whether the registry file of a session that is gone was removed after its nudge.
-type Outcome = { status: string | undefined; nudged: boolean; registered: boolean; swept: boolean }
+// A row with `desk` is a call only a front desk's `start` makes: the work session below never
+// reaches it, and the test after this one fails it where it is made.
+type Outcome = { status: string | undefined; nudged: boolean; registered: boolean; swept: boolean; desk?: true }
 const fine: Outcome = { status: 'inbox 1', nudged: true, registered: true, swept: true }
 const off: Outcome = { status: undefined, nudged: false, registered: false, swept: false }
 const FAILURES: Record<Call, Outcome> = {
@@ -983,6 +1020,12 @@ const FAILURES: Record<Call, Outcome> = {
   'session.send': { ...fine, swept: false },
   'ui.status': { ...fine, status: 'never shown' },
   'clock.every': fine,
+  // The start does not wait for the tool's declaration, which goes on by itself.
+  'clock.sleep': fine,
+  // The tool is not declared, and the session starts as it does without it.
+  'tool.register': { ...fine, desk: true },
+  // The call of `start` is the call's error, and it says that the program could not be run.
+  'process.run': { ...fine, desk: true },
 }
 
 // Its enforcer is `mod-calls.test.mjs`, in the Node suite (`node --test inbox/tests/*.test.mjs`),
@@ -1019,8 +1062,10 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     // the mod does not remember, for a session whose directory cannot be had.
     if (!expected.registered) w.registered(id, { role: 'work', project: PROJECT, dir: REPO })
     expect(await returns(end($, w, 'other'))).toBe(true)
-    // The row failed something: its call was made, and passed the world's one gate.
-    expect(w.failed).toBeGreaterThan(0)
+    // The row failed something: its call was made, and passed the world's one gate. A front
+    // desk's call is not made here at all.
+    if (expected.desk) expect(w.failed).toBe(0)
+    else expect(w.failed).toBeGreaterThan(0)
     const isRemovable = call !== 'fs.remove' && FAILURES[call] !== off
     expect(w.registry(id)).toEqual(isRemovable ? undefined : WORK(id))
     expect(w.registry('fd-1-live')).toEqual(FRONT('fd-1-live'))
@@ -1329,4 +1374,372 @@ test('a work session’s prompt suggestions are passed on', async ($, on) => {
   expect(await $.prompt.suggest({ text: 'run the tests', origin: { kind: 'suggestion' } } as never)).toEqual({ isShown: true })
   expect(await $.prompt.suggest({ text: 'open the pull request', origin: { kind: 'plugin', name: 'some-plugin' } } as never)).toEqual({ isShown: true })
   expect(w.suggested).toEqual(['run the tests', 'open the pull request'])
+})
+
+// Starting a session (design memo 2026-12-02-desk-start, C10). Every text the mod answers with is
+// written here, and not taken from the mod.
+const START = 'mcp__inbox__start'
+const SLOT = '/work/widgets-slot-2'
+const ASK = { decision: 'ask', reason: `Start a new Claude Code session in ${SLOT}, a checkout of ${PROJECT}? It starts with no instruction.`, plugin: 'inbox' }
+const refused = (why: string) => `No session was started: ${why}.`
+const NOT_ASKED = 'No session was started: the inbox holds no confirmation by the user for this call. If they still want the session, call `start` again.'
+const UNCHECKED = refused('the inbox could not check this call')
+const NOT_A_DIR = refused(`"/work/gone" is listed for "${PROJECT}" and is not a directory now`)
+const OFF = refused('the inbox is off, so no session is started from here')
+type Verdict = { decision: string; reason?: string; plugin?: string; rule?: string }
+type Ran = { result?: unknown; deny?: string }
+const check = ($: Engine, input: unknown, over: Record<string, unknown> = {}) => $.tool.check({ tool: START, input, tool_use_id: 'call-1', approver: 'person', ...over } as never) as Promise<Verdict>
+const run = ($: Engine, id: string | undefined, input: Record<string, unknown> = { to: PROJECT, to_dir: SLOT }) => $.tool.run({ tool: START, ...(id === undefined ? {} : { tool_use_id: id }), ...input } as never) as Promise<Ran>
+
+/** A store that knows two projects, with checkouts in every standing a start tells apart. */
+function known(w: World) {
+  w.makeStore()
+  for (const dir of [SLOT, '/work/gadgets', '/work/elsewhere', '/work/keyless']) w.mkdir(dir)
+  w.file('/store/projects/widgets.md', `---\nkey: ${PROJECT}\nseen: 2026-12-02T10:00:00.000Z\n---\n\n# ${PROJECT}\n\nCheckouts:\n\n- ${REPO}\n- ${SLOT}\n- /work/gone\n- /store\n`)
+  w.file('/store/projects/gadgets.md', `---\nkey: ${GADGETS}\n---\n\n- /work/gadgets\n`)
+  w.file('/store/projects/keyless.md', `# github.com/acme/keyless\n\n- /work/keyless\n`)
+}
+
+/** Another plugin, which asks the engine's verdict on a call of its own making when told to. */
+const OTHER = {
+  name: 'other',
+  register(on: On) {
+    on('session.receive', async ($, e, next) => {
+      if (!e.text.startsWith('query ')) return next(e)
+      return { consumed: JSON.stringify(await $.tool.check({ tool: 'mcp__inbox__start', input: JSON.parse(e.text.slice(6)) } as never)) }
+    })
+  },
+}
+
+// C10(a) and (c). Wrong implementations: answering what the engine's own check said (an ask handed
+// up is settled by a rule or a classifier, and an allow runs with nobody asked), leaving out any
+// one of the refusals, remembering a call before it was asked about, and launching anything but
+// `claude --bg` in the checkout that was confirmed.
+test('a start is asked about with an ask of the mod’s own, whatever the verdict beneath, and refused on every other row', { plugins: [OTHER] }, async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-40' })
+  known(w)
+  const good = { to: PROJECT, to_dir: SLOT }
+
+  // The engine's own verdict is ask (no rule), then allow (a rule names the tool). The answer is
+  // the mod's each time: the engine stamps `plugin` on an ask a hook made, and on no other.
+  for (const beneath of [{ decision: 'ask' as const, reason: 'beneath' }, { decision: 'allow' as const, reason: 'beneath', rule: START }]) {
+    w.beneath = beneath
+    expect(await check($, good)).toEqual(ASK)
+  }
+  w.beneath = { decision: 'allow', rule: START }
+
+  const rows: [row: string, input: unknown, over: Record<string, unknown>, why: string][] = [
+    ['an event with no call id', good, { tool_use_id: undefined }, 'this is not a call the user can be asked to confirm'],
+    ['an agent’s call', good, { agentId: 'agent-1' }, 'an agent of the front desk starts no session; the front desk itself calls `start`, when the user asked for it'],
+    ['no input', undefined, {}, '`to` and `to_dir` must each be one line of text: a project and one of its checkouts, as `projects` in `mine` spells them'],
+    ['a project that is not text', { to: 7, to_dir: SLOT }, {}, '`to` and `to_dir` must each be one line of text: a project and one of its checkouts, as `projects` in `mine` spells them'],
+    ['a project with a line break', { to: `${PROJECT}\n`, to_dir: SLOT }, {}, '`to` and `to_dir` must each be one line of text: a project and one of its checkouts, as `projects` in `mine` spells them'],
+    ['a checkout that is not text', { to: PROJECT, to_dir: [SLOT] }, {}, '`to` and `to_dir` must each be one line of text: a project and one of its checkouts, as `projects` in `mine` spells them'],
+    ['a checkout with a line break', { to: PROJECT, to_dir: `${SLOT}\n- /work/elsewhere` }, {}, '`to` and `to_dir` must each be one line of text: a project and one of its checkouts, as `projects` in `mine` spells them'],
+    ['a project the store does not know', { to: 'github.com/acme/unknown', to_dir: SLOT }, {}, 'the inbox knows no project "github.com/acme/unknown": take `to` from `projects` in `mine`'],
+    ['a project whose file has no key line', { to: 'github.com/acme/keyless', to_dir: '/work/keyless' }, {}, 'the inbox knows no project "github.com/acme/keyless": take `to` from `projects` in `mine`'],
+    ['a project named by its file', { to: 'widgets', to_dir: SLOT }, {}, 'the inbox knows no project "widgets": take `to` from `projects` in `mine`'],
+    ['a checkout that is not listed', { to: PROJECT, to_dir: '/work/elsewhere' }, {}, `"/work/elsewhere" is not a checkout the inbox lists for "${PROJECT}": take \`to_dir\` from \`projects\` in \`mine\`, spelled as it is there`],
+    ['another spelling of a listed checkout', { to: PROJECT, to_dir: `${SLOT}/` }, {}, `"${SLOT}/" is not a checkout the inbox lists for "${PROJECT}": take \`to_dir\` from \`projects\` in \`mine\`, spelled as it is there`],
+    ['a checkout listed under another project', { to: PROJECT, to_dir: '/work/gadgets' }, {}, `"/work/gadgets" is not a checkout the inbox lists for "${PROJECT}": take \`to_dir\` from \`projects\` in \`mine\`, spelled as it is there`],
+    ['a listed checkout that is gone', { to: PROJECT, to_dir: '/work/gone' }, {}, `"/work/gone" is listed for "${PROJECT}" and is not a directory now`],
+    ['the store’s own directory', { to: PROJECT, to_dir: '/store' }, {}, '"/store" is the inbox store itself: a session there would be a second front desk'],
+    ['nobody to ask', good, { approver: undefined }, 'nobody is here to confirm it: a start is confirmed by the user each time, at the front desk'],
+    ['a host that answers', good, { approver: 'host' }, 'nobody is here to confirm it: a start is confirmed by the user each time, at the front desk'],
+  ]
+  for (const [row, input, over, why] of rows) {
+    expect({ row, ...(await check($, input, { tool_use_id: `row ${row}`, ...over })) }).toEqual({ row, decision: 'deny', reason: refused(why) })
+    // A call that was refused was not asked about: its id starts nothing.
+    expect({ row, ...(await run($, `row ${row}`, (input ?? {}) as Record<string, unknown>)) }).toEqual({ row, deny: NOT_ASKED })
+  }
+
+  // The verdict beneath refuses: so does the mod, with the engine's reason.
+  w.beneath = { decision: 'deny', reason: 'a deny rule names the tool' }
+  expect(await check($, good, { tool_use_id: 'beneath' })).toEqual({ decision: 'deny', reason: refused("the session's permissions refuse this tool (a deny rule names the tool)") })
+  expect(await run($, 'beneath')).toEqual({ deny: NOT_ASKED })
+  w.beneath = { decision: 'allow', rule: START }
+
+  // Another plugin's call. The kit gives a plugin's query no call id and nobody to ask, so this
+  // row is told from those two by its reason: the origin is looked at first.
+  const queried = await $.session.receive({ origin: { kind: 'coordinator' }, text: `query ${JSON.stringify(good)}` } as never)
+  expect(JSON.parse(queried.consumed ?? '{}')).toEqual({ decision: 'deny', reason: refused('this call was not made by the front desk itself, and nobody would be asked to confirm it') })
+
+  // The inbox turned off; and each call into the engine failing, whatever it is needed for.
+  w.file(PREFS, 'inbox: off\n')
+  expect(await check($, good, { tool_use_id: 'off' })).toEqual({ decision: 'deny', reason: OFF })
+  w.file(PREFS, 'inbox: on\nstore: /store\n')
+  const failing: [Call, string][] = [
+    ['session.info', UNCHECKED],
+    ['env.get', UNCHECKED],
+    ['fs.read', OFF],
+    ['fs.list', refused(`the inbox knows no project "${PROJECT}": take \`to\` from \`projects\` in \`mine\``)],
+    ['fs.stat', refused(`"${SLOT}" is listed for "${PROJECT}" and is not a directory now`)],
+    ['session.cwd', refused('only the front desk starts a session: a session whose directory is the inbox store /store')],
+  ]
+  for (const [call, reason] of failing) {
+    w.rejecting = call
+    w.failed = 0
+    expect({ call, ...(await check($, good, { tool_use_id: `failing ${call}` })) }).toEqual({ call, decision: 'deny', reason })
+    expect(w.failed).toBeGreaterThan(0)
+    w.rejecting = undefined
+    expect({ call, ...(await run($, `failing ${call}`)) }).toEqual({ call, deny: NOT_ASKED })
+  }
+
+  // Nothing above ran a program. A call that was asked about runs one: `claude --bg` and nothing
+  // else, in the checkout that was confirmed, which is neither the session's directory (/store)
+  // nor the project's other checkout (/work/repo).
+  expect(w.runs).toEqual([])
+  expect(await check($, good)).toEqual(ASK)
+  await run($, 'call-1')
+  expect(w.runs).toEqual([{ argv: ['claude', '--bg'], init: { cwd: SLOT } }])
+})
+
+// The store's own directory is told by where a path lands, never by its spelling.
+test('a listed checkout that leads to the store, or whose end cannot be read, is refused', async ($, on) => {
+  const real = (path: string) => (path === '/work/to-store' ? '/store' : path === '/work/unread' ? undefined : path)
+  const w = world(on, { cwd: '/store', id: 'fd-46', real: real as (path: string) => string })
+  known(w)
+  for (const dir of ['/work/to-store', '/work/unread']) w.mkdir(dir)
+  w.file('/store/projects/widgets.md', `${w.files.get('/store/projects/widgets.md')}- /work/to-store\n- /work/unread\n`)
+  expect(await check($, { to: PROJECT, to_dir: SLOT })).toEqual(ASK)
+  expect(await check($, { to: PROJECT, to_dir: '/work/to-store' })).toEqual({ decision: 'deny', reason: refused('"/work/to-store" is the inbox store itself: a session there would be a second front desk') })
+  expect(await check($, { to: PROJECT, to_dir: '/work/unread' })).toEqual({ decision: 'deny', reason: refused('"/work/unread" cannot be told from the inbox store: where it leads, or where the store does, could not be read') })
+})
+
+// C13(j). Being another directory than the store is what lets a start go on, so the store is
+// resolved too. Wrong implementation: comparing where the checkout lands with the store's
+// directory as the mod holds it, which is a spelling when the store cannot be resolved.
+test('with the store itself unresolved, a checkout that leads to where the store really is is refused, at the ask and at the launch', async ($, on) => {
+  let isStoreResolved = true
+  const real = (path: string) => (path === '/work/to-real' ? '/real/store' : path === '/store' && !isStoreResolved ? undefined : path)
+  const w = world(on, { cwd: '/store', id: 'fd-48', real: real as (path: string) => string })
+  known(w)
+  w.mkdir('/work/to-real')
+  w.file('/store/projects/widgets.md', `${w.files.get('/store/projects/widgets.md')}- /work/to-real\n`)
+  const input = { to: PROJECT, to_dir: '/work/to-real' }
+  const untold = refused('"/work/to-real" cannot be told from the inbox store: where it leads, or where the store does, could not be read')
+  // While the store resolves, the checkout lands elsewhere: asked about.
+  expect((await check($, input)).decision).toBe('ask')
+  isStoreResolved = false
+  expect(await run($, 'call-1', input)).toEqual({ deny: untold })
+  expect(await check($, input)).toEqual({ decision: 'deny', reason: untold })
+  expect(w.runs).toEqual([])
+})
+
+// C10(b). Wrong implementations: launching without the lookup, keeping the call after its launch,
+// launching what the event names and not what was asked about, and trusting the check made before
+// the person answered.
+test('the launch runs once, only for a call the mod asked about, with the project and checkout it asked about, and looks at the place again', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-41' })
+  known(w)
+  const ask = async (id: string, input = { to: PROJECT, to_dir: SLOT }) => expect((await check($, input, { tool_use_id: id })).decision).toBe('ask')
+  const started = (ran: Ran) => (typeof ran.result === 'string' ? (JSON.parse(ran.result) as { started?: unknown }).started : undefined)
+
+  // No call id, and one that was never asked about.
+  expect(await run($, undefined)).toEqual({ deny: NOT_ASKED })
+  expect(await run($, 'never-asked')).toEqual({ deny: NOT_ASKED })
+  expect(w.runs).toEqual([])
+
+  // Asked about: it launches, and the same call launches nothing a second time.
+  await ask('once')
+  expect(started(await run($, 'once'))).toBe(true)
+  expect(w.runs.length).toBe(1)
+  expect(await run($, 'once')).toEqual({ deny: NOT_ASKED })
+  expect(w.runs.length).toBe(1)
+
+  // Another checkout, or another project, than the one asked about: nothing, and the call is
+  // spent. Both are places a start could be asked about.
+  await ask('moved')
+  expect(await run($, 'moved', { to: PROJECT, to_dir: REPO })).toEqual({ deny: refused('this is not the project and checkout the user was asked about') })
+  expect(await run($, 'moved')).toEqual({ deny: NOT_ASKED })
+  await ask('renamed', { to: GADGETS, to_dir: '/work/gadgets' })
+  expect(await run($, 'renamed', { to: PROJECT, to_dir: '/work/gadgets' })).toEqual({ deny: refused('this is not the project and checkout the user was asked about') })
+  expect(w.runs.length).toBe(1)
+
+  // A call the hook asked about and then, checked again, refused: its last word was a refusal.
+  await ask('rechecked')
+  expect((await check($, { to: PROJECT, to_dir: SLOT }, { tool_use_id: 'rechecked', approver: 'host' })).decision).toBe('deny')
+  expect(await run($, 'rechecked')).toEqual({ deny: NOT_ASKED })
+  expect(w.runs.length).toBe(1)
+
+  // Between the ask and the yes: the checkout was removed, the inbox was turned off, a call into
+  // the engine fails.
+  w.file('/store/projects/widgets.md', `${w.files.get('/store/projects/widgets.md')}- /work/soon-gone\n`)
+  w.mkdir('/work/soon-gone')
+  await ask('removed', { to: PROJECT, to_dir: '/work/soon-gone' })
+  w.dirs.delete('/work/soon-gone')
+  expect(await run($, 'removed', { to: PROJECT, to_dir: '/work/soon-gone' })).toEqual({ deny: refused(`"/work/soon-gone" is listed for "${PROJECT}" and is not a directory now`) })
+  await ask('off')
+  w.file(PREFS, 'inbox: off\n')
+  expect(await run($, 'off')).toEqual({ deny: OFF })
+  w.file(PREFS, 'inbox: on\nstore: /store\n')
+  await ask('failing')
+  w.rejecting = 'session.info'
+  expect(await run($, 'failing')).toEqual({ deny: UNCHECKED })
+  w.rejecting = undefined
+  expect(w.runs.length).toBe(1)
+
+  // The mod remembers sixteen calls it asked about. A seventeenth pushes the oldest out.
+  await ask('oldest')
+  for (let n = 0; n < 16; n++) await ask(`later-${n}`)
+  expect(await run($, 'oldest')).toEqual({ deny: NOT_ASKED })
+  expect(started(await run($, 'later-0'))).toBe(true)
+  expect(started(await run($, 'later-15'))).toBe(true)
+  expect(w.runs).toEqual([1, 2, 3].map(() => ({ argv: ['claude', '--bg'], init: { cwd: SLOT } })))
+})
+
+// C10(d). Wrong implementations: counting any exit 0 as a start, reading the id from anywhere but
+// the first line's start, waiting for the checkout to show among the registered sessions, and an
+// error that does not say what came back.
+test('a start reports the id the program printed, and anything else as the call’s error with what came back', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-42' })
+  known(w)
+  let calls = 0
+  const begin = async () => {
+    const id = `call-${calls++}`
+    expect((await check($, { to: PROJECT, to_dir: SLOT }, { tool_use_id: id })).decision).toBe('ask')
+    return run($, id)
+  }
+  const STARTED = {
+    inbox: 'on',
+    started: true,
+    id: 'd1a97790',
+    project: PROJECT,
+    dir: SLOT,
+    next: 'The session is starting and has no instruction. Call `mine` until `sessions` lists a session with id d1a97790; while it does not, call `wait` for one minute and `mine` again, at most three times. Only then send what the user said with `post`, kind "message".',
+  }
+  const first = await begin()
+  expect(JSON.parse(first.result as string)).toEqual(STARTED)
+  // An older session registered for the same checkout changes nothing.
+  w.registered('work-older', { role: 'work', project: PROJECT, dir: SLOT })
+  const second = await begin()
+  expect(second.result).toBe(first.result)
+  w.ran = { exitCode: 0, stdout: 'backgrounded · 2457fcb5\n\n  claude attach 2457fcb5\n', stderr: '' }
+  expect((JSON.parse((await begin()).result as string) as { id: string }).id).toBe('2457fcb5')
+
+  // A folder Claude Code was never trusted in: the line that says what to do is quoted.
+  w.ran = { exitCode: 1, stdout: '', stderr: `Workspace not trusted. Run \`claude\` in ${SLOT} once and accept the trust prompt, then retry.\n` }
+  expect(await begin()).toEqual({ deny: `\`claude --bg\` in ${SLOT} did not report a started session (exit code 1). It printed: "Workspace not trusted. Run \`claude\` in ${SLOT} once and accept the trust prompt, then retry.". Tell the user what it printed.` })
+  // The line with a failing exit code, and output of another shape with a good one.
+  w.ran = { exitCode: 2, stdout: 'backgrounded · d1a97790\n', stderr: '' }
+  expect(await begin()).toEqual({ deny: `\`claude --bg\` in ${SLOT} did not report a started session (exit code 2). It printed: "backgrounded · d1a97790". Tell the user what it printed.` })
+  for (const stdout of ['started d1a97790\n', 'backgrounded · d1a9\n', 'note: backgrounded · d1a97790\n', '']) {
+    w.ran = { exitCode: 0, stdout, stderr: 'warn' }
+    expect(await begin()).toEqual({ deny: `\`claude --bg\` in ${SLOT} did not report a started session (exit code 0). It printed: ${JSON.stringify(`${stdout}\nwarn`.trim())}. Tell the user what it printed.` })
+  }
+  // The program could not be run, or outlived its time. The words quoted are the kit's, for a
+  // call nothing answered.
+  w.rejecting = 'process.run'
+  expect(await begin()).toEqual({ deny: '`claude --bg` could not be run, or did not return in time, so whether a session started is not known: "no implementation for process.run". Tell the user, and that `claude agents` lists the sessions that run.' })
+})
+
+// C10(f) and (h). Wrong implementations: declaring the tool wherever the mod loads, or wherever
+// the session cannot be told from a front desk; a start that does not wait for the declaration,
+// or fails with it.
+test('the tool is declared at a front desk, with its rules beside it, and a session start waits for that and does not fail with it', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-43' })
+  w.makeStore()
+  await start($, '/store')
+  expect(w.tools.map(({ name, inputSchema, isDeferred }) => ({ name, inputSchema, isDeferred }))).toEqual([
+    {
+      name: 'start',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', description: 'The project, as `projects` in `mine` spells its key.' },
+          to_dir: { type: 'string', description: 'One checkout of that project, as `projects` in `mine` spells it: the directory the session starts in.' },
+        },
+        required: ['to', 'to_dir'],
+      },
+      isDeferred: false,
+    },
+  ])
+  // The rules of the design's wording decision (C8), each as the front desk's model reads it. The
+  // model reads a description's first 4096 characters.
+  const description = w.tools[0]?.description ?? ''
+  expect(description.length).toBeLessThan(4096)
+  for (const rule of [
+    'Front desk only.',
+    'Call it only when the user asked, in this conversation, for a session to be started in that project',
+    'Take `to` and `to_dir` from `projects` in `mine`',
+    'When `sessions` in `mine` already lists a session for that checkout, tell the user so before calling, and that what they say next may be taken by either session.',
+    'when the user asks to resume or continue a session, say that this cannot be done from here yet, and do not offer a start in its place.',
+    'The user is asked to confirm every call',
+    'The session starts with no instruction',
+    'while `sessions` does not list the `id` the result gave, call `wait` for one minute and `mine` again, at most three times; if the id has not shown by then, tell the user that the session started and has not registered.',
+    'carries one whole prompt of the user\'s as they sent it: when the prompt that asked for the start also said what the session should do, pass that whole prompt, and otherwise ask the user to say it in a prompt of its own.',
+  ]) {
+    expect({ rule, has: description.includes(rule) }).toEqual({ rule, has: true })
+  }
+
+  // A second start in the same process declares it again. The start waits for the declaration:
+  // the engine awaits a process's first start so that the tool is listed by the first turn.
+  let declare = () => {}
+  w.held.register = new Promise<void>(resolve => (declare = resolve))
+  const second = $.session.start({ cwd: '/store' } as never)
+  expect(await returns(second)).toBe(false)
+  expect(w.tools.length).toBe(1)
+  declare()
+  w.held.register = undefined
+  await after(second)
+  expect(w.tools.length).toBe(2)
+  // The inbox off, and a session whose directory cannot be had: no tool.
+  w.file(PREFS, 'inbox: off\n')
+  await start($, '/store')
+  w.file(PREFS, 'inbox: on\nstore: /store\n')
+  w.rejecting = 'session.cwd'
+  await start($, '/store')
+  expect(w.tools.length).toBe(2)
+})
+
+// C13(k). The wait for the declaration is bounded by the clock. Each row holds one kind of call
+// the declaration makes; the bound is one race around all of it, so the rows are samples of where
+// it can stall. Wrong implementations: a wait with no bound, a bound that cancels the declaration.
+for (const call of ['session.info', 'env.get', 'fs.read', 'fs.stat', 'session.cwd', 'tool.register'] as const) {
+  test(`with ${call} not answering, a front desk's start returns when two seconds have passed, and the tool is declared once the call answers`, async ($, on) => {
+    const w = world(on, { cwd: '/store', id: 'fd-47' })
+    w.makeStore()
+    const held = gate()
+    w.stalled = { call, until: held.closed }
+    const begun = $.session.start({ cwd: '/store' } as never)
+    expect(await returns(begun)).toBe(false)
+    await w.clock.advance(1999)
+    expect(await returns(begun)).toBe(false)
+    await w.clock.advance(1)
+    expect(await begun).toEqual({ cwd: '/store' })
+    expect(w.tools).toEqual([])
+    held.open()
+    await settled()
+    expect(w.tools.map(tool => tool.name)).toEqual(['start'])
+  })
+}
+
+test('a work session is declared no start tool, is refused one, and launches nothing', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-44' })
+  known(w)
+  await start($, REPO)
+  expect(w.tools).toEqual([])
+  expect(await check($, { to: PROJECT, to_dir: SLOT })).toEqual({ decision: 'deny', reason: refused('only the front desk starts a session: a session whose directory is the inbox store /store') })
+  expect(await run($, 'call-1')).toEqual({ deny: NOT_ASKED })
+  expect(w.runs).toEqual([])
+})
+
+// The two rows of the failure table that only a front desk's `start` reaches (C10(g)).
+test('with tool.register failing a front desk starts as it does without the tool, and with process.run failing a start is the call’s error', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-45' })
+  known(w)
+  w.entry('2026-12-02-45a0', 'question', 'open')
+  w.rejecting = 'tool.register'
+  await start($, '/store')
+  expect(w.failed).toBe(1)
+  expect(w.tools).toEqual([])
+  expect(w.status).toBe('inbox 1')
+  expect(w.registry('fd-45')).toEqual(FRONT('fd-45'))
+
+  w.rejecting = 'process.run'
+  w.failed = 0
+  expect((await check($, { to: PROJECT, to_dir: SLOT })).decision).toBe('ask')
+  expect((await run($, 'call-1')).deny).toBe('`claude --bg` could not be run, or did not return in time, so whether a session started is not known: "no implementation for process.run". Tell the user, and that `claude agents` lists the sessions that run.')
+  expect(w.failed).toBe(1)
+  expect(w.runs.length).toBe(1)
 })
