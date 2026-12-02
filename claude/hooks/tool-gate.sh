@@ -39,7 +39,8 @@ skill_script() { # marker, a script's path below skills/ → the first copy that
   local d
   for d in "$(sed -n 's/^skills_dir=//p' "$1" | head -n 1)" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" \
            "$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/skills"; do
-    [ -n "$d" ] && [ -x "$d/$2" ] && { printf '%s\n' "$d/$2"; return; }
+    # A relative directory would be lost at the callers' cd, so only an absolute one is a candidate.
+    case "$d" in /*) [ -x "$d/$2" ] && { printf '%s\n' "$d/$2"; return; } ;; esac
   done
   printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/$2"
 }
