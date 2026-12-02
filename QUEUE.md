@@ -76,7 +76,11 @@ first in importance and that the panel comes last; the rest of the order is not 
 - [ ] **13. A store's front desk notes follow the version.** `CLAUDE.md` and `AGENTS.md` in the
   store are written once, where missing, so a store made by an older version never tells its front
   desk about requests or messages. Found in the live run of part 1b.
-- [ ] **14. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+- [ ] **14. Left-over prompts files are swept away.** A front desk's `.typed` file can outlive its
+  registry file (a session that died without an end, an end while the inbox was off). The server
+  does not read it, and nothing removes it. A prompt's record could also take its session id when
+  the prompt is sent, not when it is written, so that none lands under the session that follows.
+- [ ] **15. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
   desk conversation. Last, after everything above.
 
 ## Decided against

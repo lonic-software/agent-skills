@@ -118,7 +118,12 @@ async function put($: EngineInterface, fs: ReadAccess, path: string, id: string,
   registered = path
 }
 
-/** Removes a registry file and the prompts kept beside it. Neither needs to be there. */
+/**
+ * Removes a registry file and the prompts kept beside it. Neither needs to be there. It is the one
+ * place the mod removes a file (a test holds it to that), so no path removes a registry file and
+ * leaves the prompts. A prompts file can still be left behind, as when a session dies without an
+ * end; the server reads none that has no registry record beside it.
+ */
 async function forget($: EngineInterface, path: string) {
   await $.fs.remove(path).catch(() => {})
   await $.fs.remove(typedPath(path)).catch(() => {})
@@ -220,18 +225,17 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
  * queued before the end can have run under the next id already (a clear changes the id while a
  * scan is under way), and that file is the next session's. The ending id's file is looked for
  * where this load last wrote one, or else, as after a reload, in the store the preference names.
- * The prompts kept beside it go too, unless `keepsPrompts`: when only this plugin is unloaded the
- * session goes on, and a load that comes back finds the file under the same id.
+ * The prompts kept beside it go too, at every end: when only this plugin is unloaded and comes
+ * back, the user sends the prompt again.
  */
-function unregister($: EngineInterface, id: string, keepsPrompts: boolean) {
+function unregister($: EngineInterface, id: string) {
   return inLine(async () => {
     try {
       const dir = registered !== undefined ? dirname(registered) : (await place($, access($)))?.sessions
       if (dir === undefined) return
       const path = join(dir, registryName(id))
       if (registered === path) registered = undefined
-      if (keepsPrompts) await $.fs.remove(path)
-      else await forget($, path)
+      await forget($, path)
     } catch {
       // already gone
     }
@@ -348,7 +352,7 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     ended = e.sessionId
     if (e.reason === 'unload') ticking?.cancel()
-    await unregister($, e.sessionId, e.reason === 'unload')
+    await unregister($, e.sessionId)
     return next(e)
   })
 

@@ -597,6 +597,22 @@ function desk(s) {
 // The enforcer of the shared life: what a request does, a message does, because nothing but the
 // table in the entry module tells the two apart. Wrong implementation: one comparison of a kind to
 // either name, in any spelling, put back anywhere in the store, the server or the mod.
+test('the mod removes a file in one function, which removes a registry file and its prompts together', () => {
+  const lines = readFileSync(new URL('../hooks/register.ts', import.meta.url), 'utf8').split('\n')
+  const removal = /\.remove\s*\(|\bremove\b\s*[:,}]|\[\s*['"`]remove/
+  // The function's lines: from its header to the first line that closes it at the left margin.
+  const from = lines.findIndex(line => /^async function forget\(/.test(line))
+  assert.notEqual(from, -1)
+  const to = lines.findIndex((line, n) => n > from && line === '}')
+  const inside = lines.slice(from, to).filter(line => removal.test(line)).map(line => line.trim())
+  assert.deepEqual(inside, ['await $.fs.remove(path).catch(() => {})', 'await $.fs.remove(typedPath(path)).catch(() => {})'])
+  lines.forEach((line, n) => {
+    if (n < from || n > to) assert.equal(removal.test(line) && !/^\s*(?:\*|\/\/)/.test(line), false, `hooks/register.ts:${n + 1} removes a file outside forget: ${line.trim()}`)
+  })
+  // The scan sees each spelling it exists to refuse.
+  for (const line of ['await $.fs.remove(path)', 'const { remove } = $.fs', "await $.fs['remove'](path)", 'void fs.remove (path)']) assert.equal(removal.test(line), true, line)
+})
+
 test('no source of the store, the server or the mod names a front desk kind: the table in the entry module is the one place', () => {
   assert.deepEqual(Object.keys(DESK_KINDS), DESK_NAMES)
   assert.deepEqual(KINDS, [...OTHER_KINDS, ...DESK_NAMES])

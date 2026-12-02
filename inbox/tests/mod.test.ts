@@ -1132,12 +1132,14 @@ test('a front desk keeps the last eight prompts the user sent, in a file that go
   await after($.prompt.submit(said('after the file was replaced')))
   expect(w.typed('fd-40')).toEqual({ id: 'fd-40', typed: ['after the file was replaced'] })
 
-  // When only the plugin is unloaded the session goes on: its registry file goes, as at any end,
-  // and its prompts stay for the load that comes back under the same id.
+  // When only the plugin is unloaded the session goes on, and both files go as at any other end:
+  // the load that comes back starts with nothing recorded.
   await end($, w, 'unload')
-  expect({ registry: w.registry('fd-40'), typed: w.typed('fd-40') }).toEqual({ registry: undefined, typed: { id: 'fd-40', typed: ['after the file was replaced'] } })
+  expect({ registry: w.registry('fd-40'), typed: w.typed('fd-40') }).toEqual({ registry: undefined, typed: undefined })
   await start($, '/store')
-  expect(w.registry('fd-40')).toEqual(FRONT('fd-40'))
+  expect({ registry: w.registry('fd-40'), typed: w.typed('fd-40') }).toEqual({ registry: FRONT('fd-40'), typed: undefined })
+  await after($.prompt.submit(said('after the plugin came back')))
+  expect(w.typed('fd-40')).toEqual({ id: 'fd-40', typed: ['after the plugin came back'] })
 
   // A clear gives the session another id: the old id's file goes with its registry file, and the
   // new id has nothing recorded until the user sends a prompt.
