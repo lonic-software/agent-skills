@@ -50,9 +50,10 @@ case "$tool" in
     src_skills="$repo_root/claude/skills"
     src_agents="$repo_root/claude/agents"
     src_hooks="$repo_root/claude/hooks"
-    dst_skills="$HOME/.claude/skills"
-    dst_agents="$HOME/.claude/agents"
-    dst_hooks="$HOME/.claude/hooks"
+    dst_skills="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+    dst_agents="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents"
+    dst_hooks="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks"
+    cfg_shown="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
     ;;
   *)
     die "unknown tool '$tool' (only 'claude' is supported today)"
@@ -143,7 +144,7 @@ echo
 echo "Installed '$skill' for $tool."
 for h in ${hooks[@]+"${hooks[@]}"}; do
   if [ "$h" = "skills-after-compact.sh" ]; then
-    echo "Keeps the rules across a compaction once wired in — add to ~/.claude/settings.json (needs jq):"
+    echo "Keeps the rules across a compaction once wired in — add to $cfg_shown/settings.json (needs jq):"
     echo
     echo '  "hooks": { "SessionStart": [ { "matcher": "startup|compact", "hooks": ['
     echo "    { \"type\": \"command\", \"command\": \"bash $dst_hooks/skills-after-compact.sh\" }"
@@ -151,7 +152,7 @@ for h in ${hooks[@]+"${hooks[@]}"}; do
     echo
   fi
   if [ "$h" = "gate.sh" ]; then
-    echo "Enforces the merge, stash, force-push and author gates once wired in — add to ~/.claude/settings.json (needs jq):"
+    echo "Enforces the merge, stash, force-push and author gates once wired in — add to $cfg_shown/settings.json (needs jq):"
     echo
     echo '  "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": ['
     echo "    { \"type\": \"command\", \"command\": \"bash $dst_hooks/gate.sh\" }"
@@ -170,7 +171,7 @@ done
 if [ "$skill" = "powerup" ]; then
   echo "Start a session and run /powerup to switch on full-rigor mode."
 elif [ "$skill" = "test-filter-hook" ]; then
-  echo "Not active yet: add this to ~/.claude/settings.json (needs jq):"
+  echo "Not active yet: add this to $cfg_shown/settings.json (needs jq):"
   echo
   echo '  "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": ['
   echo "    { \"type\": \"command\", \"command\": \"bash $dst_hooks/filter-test-output.sh\" }"

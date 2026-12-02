@@ -651,6 +651,23 @@ test('on Windows the home directory is USERPROFILE, as it is for the server', as
   expect(w.registry('work-20')).toEqual(WORK('work-20'))
 })
 
+test('the mod reads the preference file of the configuration directory CLAUDE_CONFIG_DIR names, as the server does', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-cfg', env: { HOME, CLAUDE_CONFIG_DIR: `${HOME}/.claude-work` } })
+  w.makeStore()
+  w.file(PREFS, 'inbox: off\n')
+  w.file(`${HOME}/.claude-work/lonic/inbox.md`, 'inbox: on\nstore: /store\n')
+  await turn($)
+  expect(w.registry('work-cfg')).toEqual(WORK('work-cfg'))
+})
+
+test('with CLAUDE_CONFIG_DIR set, a preference file under ~/.claude does not turn the inbox on', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-cfg2', env: { HOME, CLAUDE_CONFIG_DIR: `${HOME}/.claude-work` } })
+  w.makeStore()
+  w.file(PREFS, 'inbox: on\nstore: /store\n')
+  await turn($)
+  expect(w.registry('work-cfg2')).toBeUndefined()
+})
+
 test('elsewhere the home directory is HOME', async ($, on) => {
   const w = world(on, { cwd: REPO, id: 'work-20b', env: TWO_HOMES, platform: 'wsl' })
   twoHomes(w)

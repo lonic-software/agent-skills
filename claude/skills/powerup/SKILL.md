@@ -165,7 +165,7 @@ cache writes, dominate a session (`rationale.md`). So:
   you remember, and start at ~30k: a `/powerup` opening re-reads the five skills and CLAUDE.md before
   any project file.
 - **Test output is filtered before it reaches context** when the opt-in PreToolUse hook
-  (`~/.claude/hooks/filter-test-output.sh`) is installed: it shows only failures and summaries for long runs of
+  (`hooks/filter-test-output.sh` in the Claude Code configuration directory) is installed: it shows only failures and summaries for long runs of
   un-piped test commands. Put `FULL_TEST_OUTPUT=1` in the command when the full output is needed.
 
 **Effort: start low, and know which way it cuts.** Newer models deliver at low and medium what older

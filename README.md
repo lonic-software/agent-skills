@@ -84,6 +84,8 @@ Model names (Fable / Opus / Sonnet) are Anthropic-specific. The two design agent
 
 Whether agents keep a project's issue tracker up to date is a per-user preference too, per project, stored at `~/.claude/lonic/trackers.md` (`delivery` §C): a project with a tracker and no entry is asked about once, `no` and `none` leave the tracker untouched, and nothing is inferred from a connected server being able to write it.
 
+**Profiles.** Wherever this page writes `~/.claude`, it means Claude Code's configuration directory: `$CLAUDE_CONFIG_DIR` where it is set to an absolute path, else `~/.claude`. The preference files (`lonic/advisor.md`, `lonic/design.md`, `lonic/trackers.md`, `lonic/inbox.md`), the inbox's default store, the installers, `check-sync` and the hooks all follow it, so a second profile has its own preferences and its own inbox. Nothing falls back to `~/.claude` when the variable is set: a profile with no preference file is asked, or has the feature off, as a new user would.
+
 ## Install
 
 ### As a Claude Code plugin (simplest)
@@ -175,6 +177,8 @@ github.com/acme/widgets:          # optional per-project override, keyed like th
 ```
 
 The three keys are written in lower case with the colon directly after, and the home shorthand is `~/` on every platform; a line the inbox does not understand is ignored, so a misspelt `Inbox: on` leaves it off. A `#` at the start of a line or after a space begins a comment, so a path cannot contain a space followed by `#`. The inbox is on only when the last `inbox:` line says `on`; a `store:` or `parked:` line the inbox does not understand is ignored. Give the store a directory of its own. No path is refused, and two choices go wrong. The inbox writes a `CLAUDE.md` and an `AGENTS.md` in the store for the front desk, so at a folder above your repositories every session below would read that note, and at a folder that has its own instructions file already (a client's configuration folder such as `~/.claude`) the note is never written, because the inbox does not replace an existing one.
+
+In a profile started with `CLAUDE_CONFIG_DIR`, the file is `lonic/inbox.md` in that directory and the default store is `lonic/inbox` beside it, so each profile has its own inbox and its own front desk; name one `store:` in both files to share one. The server takes the variable from its own environment, which Claude Code passes on; another client sets it, or leaves it unset for `~/.claude`.
 
 With the file absent or `inbox: off`, every tool answers that the inbox is off and nothing is written. The file is read at each call, so turning it on needs no restart. A work session's `mine` reply reports `parked` for its project, and a queue run parks a question by it (queue-run §1d): in the inbox, or in the queue entry. With the inbox on, a queue run also posts its final report as a `report` entry when it stops (queue-run §5).
 

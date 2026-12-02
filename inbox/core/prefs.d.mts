@@ -12,9 +12,11 @@ export interface Prefs {
 }
 /** The home directory both the server and the mod look under; null where it cannot be told. */
 export function homeDir(env: { HOME?: string | null; USERPROFILE?: string | null }, platform: 'windows' | 'posix' | undefined): string | null
-export function prefsPath(home: string): string
-export function defaultStore(home: string): string
-export function parsePrefs(text: string | null, home: string): Prefs
-export function readPrefs(fs: ReadAccess, home: string): Promise<Prefs>
+/** Claude Code's configuration directory: an absolute CLAUDE_CONFIG_DIR, else `.claude` under home. */
+export function configDir(env: { CLAUDE_CONFIG_DIR?: string | null }, home: string): string
+export function prefsPath(config: string): string
+export function defaultStore(config: string): string
+export function parsePrefs(text: string | null, home: string, config?: string): Prefs
+export function readPrefs(fs: ReadAccess, home: string, config?: string): Promise<Prefs>
 /** Which place holds a parked question's single copy for this project. */
 export function parkedFor(prefs: Prefs, project: string): Parked

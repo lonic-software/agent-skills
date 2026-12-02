@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { homeDir, locate, normalize, normalizeRemote, parkedFor, parseEntry, parsePrefs, projectSlug, serializeEntry } from '../core/index.mjs'
+import { configDir, defaultStore, homeDir, locate, normalize, normalizeRemote, parkedFor, parseEntry, parsePrefs, prefsPath, projectSlug, serializeEntry } from '../core/index.mjs'
 import { nodeFs } from '../server/node-fs.mjs'
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'inbox-core-')))
@@ -209,4 +209,25 @@ test('each core module exports exactly the values its .d.mts declares', async ()
     const declared = [...readFileSync(new URL(`${name}.d.mts`, here), 'utf8').matchAll(/^export (?:function|const) (\w+)/gm)].map(m => m[1])
     assert.deepEqual(Object.keys(await import(new URL(`${name}.mjs`, here))).sort(), declared.sort(), name)
   }
+})
+
+test('the configuration directory is an absolute CLAUDE_CONFIG_DIR, else .claude under home', () => {
+  const rows = [
+    [{}, '/h/.claude'],
+    [{ CLAUDE_CONFIG_DIR: null }, '/h/.claude'],
+    [{ CLAUDE_CONFIG_DIR: '' }, '/h/.claude'],
+    [{ CLAUDE_CONFIG_DIR: 'relative/dir' }, '/h/.claude'],
+    [{ CLAUDE_CONFIG_DIR: '/h/.claude-work' }, '/h/.claude-work'],
+    [{ CLAUDE_CONFIG_DIR: '/h/.claude-work/' }, '/h/.claude-work'],
+    [{ CLAUDE_CONFIG_DIR: '/elsewhere/x/../cfg' }, '/elsewhere/cfg'],
+  ]
+  for (const [env, expected] of rows) assert.equal(configDir(env, '/h'), expected, JSON.stringify(env))
+  assert.equal(prefsPath('/h/.claude-work'), '/h/.claude-work/lonic/inbox.md')
+  assert.equal(defaultStore('/h/.claude-work'), '/h/.claude-work/lonic/inbox')
+})
+
+test('the default store is in the configuration directory, and ~/ in a store line is still the home directory', () => {
+  assert.equal(parsePrefs('inbox: on\n', '/h', '/h/.claude-work').store, '/h/.claude-work/lonic/inbox')
+  assert.equal(parsePrefs('store: ~/inbox\n', '/h', '/h/.claude-work').store, '/h/inbox')
+  assert.equal(parsePrefs(null, '/h').store, '/h/.claude/lonic/inbox')
 })

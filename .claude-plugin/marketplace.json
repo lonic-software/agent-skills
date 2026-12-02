@@ -25,7 +25,7 @@
     {
       "name": "inbox",
       "source": "./inbox",
-      "description": "One inbox between agent sessions and the user: sessions post questions, owed actions and reports through an MCP server (post, answer, mine, wait), and the user answers them in one front desk session. Off until ~/.claude/lonic/inbox.md says `inbox: on`."
+      "description": "One inbox between agent sessions and the user: sessions post questions, owed actions and reports through an MCP server (post, answer, mine, wait), and the user answers them in one front desk session. Off until lonic/inbox.md in Claude Code's configuration directory (~/.claude unless CLAUDE_CONFIG_DIR is set) says `inbox: on`."
     }
   ]
 }

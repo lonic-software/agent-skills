@@ -34,7 +34,7 @@ before you start, because the wrong one wastes a review round:
 and do not wait for an opt-in. "Installed" includes deferred tools: if `mcp__tetel__*` names appear
 in the deferred-tool list, load them and take the tetel route.
 
-**Design route preference (`~/.claude/lonic/design.md`).** A user may record that they want tetel,
+**Design route preference (`lonic/design.md` in Claude Code's configuration directory (`$CLAUDE_CONFIG_DIR` where it is set, else `~/.claude`)).** A user may record that they want tetel,
 in the same human-editable form as consult's advisor preference:
 
 ```

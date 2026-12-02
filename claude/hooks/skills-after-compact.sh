@@ -24,7 +24,7 @@ marker_for() { # cwd -> marker path (must match powerup-mark's marker_path)
     printf '%s/powerup-active\n' "$gd"
   else
     key=$(printf '%s' "$dir" | tr -c 'A-Za-z0-9._-' '_')
-    printf '%s/.claude/powerup-active/%s\n' "$HOME" "$key"
+    printf '%s/powerup-active/%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$key"
   fi
 }
 

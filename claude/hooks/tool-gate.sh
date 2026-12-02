@@ -15,12 +15,12 @@
 #                     which come from the fleet's run.json or, for a solo run, `powerup-mark window`.
 #
 # It never denies on its own errors (a missing jq, tetel or ledger script, a ledger it cannot read):
-# those are logged to ${GATE_LOG:-$HOME/.claude/hooks/gate.log} and the call is allowed. A window
+# those are logged to ${GATE_LOG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/gate.log} and the call is allowed. A window
 # rule that cannot be read is not such an error: the question is denied, naming the rule.
 # Bash 3.2 compatible. `--self-test` feeds it sample hook JSON.
 set -u
 
-LOG=${GATE_LOG:-$HOME/.claude/hooks/gate.log}
+LOG=${GATE_LOG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/gate.log}
 log() { { printf '%s tool-gate.sh: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*" >> "$LOG"; } 2>/dev/null; }
 oops() { log "$*"; exit 0; }
 deny() {
@@ -35,7 +35,7 @@ marker() { # cwd → the marker path when it exists
 }
 skills_dir() { # marker → its skills dir, else the installed one
   local d; d=$(sed -n 's/^skills_dir=//p' "$1" | head -n 1)
-  [ -d "$d" ] || d="$HOME/.claude/skills"
+  [ -d "$d" ] || d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
   printf '%s\n' "$d"
 }
 
