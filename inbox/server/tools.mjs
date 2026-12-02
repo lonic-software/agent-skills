@@ -1,9 +1,9 @@
 // The four inbox tools, over the core library. Nothing here touches stdio or node:fs, so the
 // tests call the tools with a file layer and a clock of their own.
 
-import { KINDS, configDir, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
+import { KINDS, REQUEST_NEXT, addresses, configDir, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, statusPairs, workSessions, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.4.1' }
+export const SERVER = { name: 'inbox', version: '0.5.0' }
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
@@ -23,7 +23,7 @@ export const TOOLS = [
   {
     name: 'post',
     description:
-      'Posts an entry to the user\'s inbox and returns its id. Kinds "question" and "owed" need the user: they stay open until the user answers at the front desk, and you then read the answer with `mine`. Kinds "decision", "caveat" and "report" only inform the user.',
+      'Posts an entry to the user\'s inbox and returns its id. Kinds "question" and "owed" need the user: they stay open until the user answers at the front desk, and you then read the answer with `mine`. Kinds "decision", "caveat" and "report" only inform the user. Each of these needs a `title` and a `body`. The front desk posts none of them. It posts only kind "request", to learn how a project is doing: pick the project, and a checkout if one is meant, from `sessions` in `mine`, and pass them as `to` and `to_dir`. A request carries no text, so pass no title, body, item or ref: it asks that project\'s work sessions for a status report and nothing else. With no work session registered for the project it is refused; tell the user so. Otherwise call `mine`, and then `wait` and `mine` again, until the request shows under `replies`; tell the user the reply and close the request by passing its id to `mine` as `ack`. Give up only when its `age_seconds` under `asked` has reached 600 with no reply, when its `registered` there is 0, or when the user says so: tell the user plainly that no reply came, and close the open request the same way.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -33,20 +33,23 @@ export const TOOLS = [
         body: { type: 'string', description: 'Markdown. Everything the user needs to answer without visiting your session. It may not contain a line "## Answer".' },
         item: { type: 'string', description: 'The item you are working on (a ticket or queue id). An answer to an entry posted with an item is acknowledged only by a call that passes the same item.' },
         ref: { type: 'string', description: 'A pointer the user can follow: a pull request, a file, a URL.' },
+        to: { type: 'string', description: 'For a request only: the project to ask, as `sessions` in `mine` spells it.' },
+        to_dir: { type: 'string', description: 'For a request only: one checkout of that project, as `sessions` in `mine` spells it. Left out, any work session of the project may reply.' },
       },
-      required: ['cwd', 'kind', 'title', 'body'],
+      // A request must carry neither a title nor a body, so the schema cannot require them.
+      required: ['cwd', 'kind'],
     },
   },
   {
     name: 'answer',
     description:
-      "Front desk only. Commits the user's answer to an open entry and returns the text it committed. With `text`, that is the answer. Without `text`, it commits what the user typed under \"## Answer\" in the entry's file, as written. On an entry that only informs, it marks the entry seen.",
+      "It has two callers. The front desk, for every kind but a request: it commits the user's answer to an open entry and returns the text it committed. With `text`, that is the answer. Without `text`, it commits what the user typed under \"## Answer\" in the entry's file, as written. On an entry that only informs, it marks the entry seen. And a work session, for a request addressed to it and nothing else: it replies with `text`, a short status report, which is required. The first reply stands and a later one is refused.",
     inputSchema: {
       type: 'object',
       properties: {
         cwd,
         id: { type: 'string', description: 'The entry id.' },
-        text: { type: 'string', description: "The user's answer, in their words." },
+        text: { type: 'string', description: "The user's answer, in their words. For a request, the work session's short status report." },
       },
       required: ['cwd', 'id'],
     },
@@ -54,12 +57,12 @@ export const TOOLS = [
   {
     name: 'mine',
     description:
-      "Lists the inbox entries that concern you. For a work session: the answered and still-open entries posted from your checkout, and apart from them your project's entries from other checkouts; `parked` says where this project's parked questions are kept, \"inbox\" or \"queue\". For the front desk: every open entry by project, how many answers wait for their session, and files that could not be read. Once you have acted on an answer, acknowledge it by passing its id as `ack`.",
+      "Lists the inbox entries that concern you. For a work session: the answered and still-open entries posted from your checkout, and apart from them your project's entries from other checkouts; `parked` says where this project's parked questions are kept, \"inbox\" or \"queue\". Once you have acted on an answer, acknowledge it by passing its id as `ack`. `requests` lists what the front desk asks of you: a request is the front desk asking, for the user, how your session is doing. Reply by calling `answer` with the request's id and a short status report as `text`. The report changes nothing about your task, and a work session never acknowledges a request. For the front desk: every open entry by project, how many answers wait for their session, and files that could not be read; `sessions`, the registered work sessions a request can be addressed to; `asked`, its requests still open, each with `age_seconds` and with `registered`, how many registered sessions it is addressed to; and `replies`, the requests a session has answered. The front desk closes a request, and nothing else, by passing its id as `ack`.",
     inputSchema: {
       type: 'object',
       properties: {
         cwd,
-        ack: { type: 'string', description: 'The id of one answered entry to acknowledge. It is then done.' },
+        ack: { type: 'string', description: 'The id of one answered entry to acknowledge. It is then done. From the front desk: the id of one request to close, answered or still open.' },
         item: { type: 'string', description: 'The item you are working on. Required to acknowledge an entry that was posted with an item.' },
         take: { type: 'boolean', description: "Acknowledge an entry posted from another checkout of your project: an answer whose own session is gone, or the answer to a queue run's parked question that you take up from another checkout." },
       },
@@ -68,7 +71,7 @@ export const TOOLS = [
   },
   {
     name: 'wait',
-    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. Nothing else starts a turn for an entry: a front desk left unwatched calls this in a loop.`,
+    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. Nothing else starts a turn for an entry, but for a request in the work session it is addressed to, where Claude Code's mod runs: a front desk left unwatched calls this in a loop.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -106,35 +109,51 @@ export function createTools({ fs, home, config = configDir({}, home), now = () =
   }
 
   const handlers = {
-    async post({ args, who, store }) {
-      if (who.role === 'front-desk') return refuse('the front desk does not post entries; nothing was written')
+    async post({ args, who, store, storeDir }) {
       const { kind, title, body, item, ref } = args
-      const posted = await store.post({ who, kind, title, body, item, ref })
+      if (kind !== 'request') {
+        if (who.role === 'front-desk') {
+          return refuse('the front desk does not post entries, except a request (kind "request" with `to`), which asks a project\'s work sessions for a status report; nothing was written')
+        }
+        const posted = await store.post({ who, kind, title, body, item, ref })
+        if (posted.refused) return refuse(posted.refused)
+        const { id, status, project, dir } = posted.entry
+        return reply({ inbox: 'on', id, kind, status, project, dir, needs_user: needsUser(kind) })
+      }
+      if (who.role !== 'front-desk') return refuse(`only the front desk posts a request: a session whose cwd is the store directory ${storeDir}; nothing was written`)
+      const to = { project: args.to, dir: args.to_dir ?? '' }
+      if (typeof to.project !== 'string' || to.project === '' || typeof to.dir !== 'string') {
+        return refuse('a request needs `to`, the project to ask, and may name one checkout as `to_dir`: take both from `sessions` in `mine`; nothing was written')
+      }
+      // Registry files, not live sessions: a session that died without ending is still counted.
+      const registered = (await workSessions(fs, storeDir)).filter(session => addresses(to, session)).length
+      if (registered === 0) {
+        return refuse(`no work session of ${JSON.stringify(to.project)}${to.dir === '' ? '' : ` in ${JSON.stringify(to.dir)}`} is registered, so nobody can be asked; nothing was written. \`sessions\` in \`mine\` lists the sessions that are`)
+      }
+      const posted = await store.post({ who: to, kind, title, body, item, ref })
       if (posted.refused) return refuse(posted.refused)
       const { id, status, project, dir } = posted.entry
-      return reply({ inbox: 'on', id, kind, status, project, dir, needs_user: needsUser(kind) })
+      return reply({ inbox: 'on', id, kind, status, project, dir, needs_user: false, registered, next: REQUEST_NEXT })
     },
 
-    async answer({ args, who, store, storeDir }) {
-      if (who.role !== 'front-desk') {
-        return refuse(`only the front desk answers an entry: a session whose cwd is the store directory ${storeDir}. A work session reads its answers with mine. Nothing changed`)
-      }
-      const answered = await store.answer({ id: args.id, text: args.text })
+    // Whose move it is depends on the entry's kind, which only the store knows under the lock.
+    async answer({ args, who, store }) {
+      const answered = await store.answer({ id: args.id, text: args.text, who })
       if (answered.refused) return refuse(answered.refused)
-      const { id, status, answer } = answered.entry
-      return reply({ inbox: 'on', id, status, text: answer })
+      const { id, kind, status, answer } = answered.entry
+      return reply({ inbox: 'on', id, ...(kind === 'request' ? { kind } : {}), status, text: answer })
     },
 
     async mine({ args, who, store, storeDir, prefs }) {
-      if (who.role === 'front-desk') {
-        if (args.ack !== undefined) return refuse('the front desk does not acknowledge answers: the session an answer is for does. Nothing changed')
-        return reply({ inbox: 'on', role: who.role, ...frontDeskView(await scan(fs, storeDir)) })
-      }
       let acknowledged
       if (args.ack !== undefined) {
         const acked = await store.ack({ id: args.ack, who, item: typeof args.item === 'string' ? args.item.trim() : '', take: args.take })
         if (acked.refused) return refuse(acked.refused)
         acknowledged = acked.entry.id
+      }
+      if (who.role === 'front-desk') {
+        const view = frontDeskView(await scan(fs, storeDir), { now: now(), sessions: await workSessions(fs, storeDir) })
+        return reply({ inbox: 'on', role: who.role, ...(acknowledged ? { acknowledged } : {}), ...view })
       }
       return reply({ inbox: 'on', ...who, parked: parkedFor(prefs, who.project), ...(acknowledged ? { acknowledged } : {}), ...workView(await scan(fs, storeDir), who) })
     },

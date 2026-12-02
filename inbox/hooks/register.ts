@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { ID_RE, configDir, dirname, homeDir, join, layout, locate, readPrefs, realDir, scan, workView } from '../core/index.mjs'
+import { ID_RE, addresses, configDir, dirname, homeDir, join, layout, locate, parseEntry, readPrefs, realDir, registry, scan, waitingCount } from '../core/index.mjs'
 import type { ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
@@ -12,6 +12,21 @@ const FRONT_DESK: Who = { role: 'front-desk' }
  * message from another session, so the envelope's two tags are allowed around it.
  */
 const NUDGE = /^(?:<cross-session-message[^>]*>\s*)?inbox \d{4}-\d{2}-\d{2}-[0-9a-f]{4}(?:\s*<\/cross-session-message>)?$/
+
+/**
+ * What a front desk's mod sends the work sessions a request is addressed to. Unlike a nudge it is
+ * meant to be read: the receiving mod passes it on as a prompt, which gives an idle session a
+ * turn. It has no free text, and it is passed on only for an open request the store holds for the
+ * receiving session, so these words from anyone start nothing by themselves.
+ */
+const wakeText = (id: string) =>
+  `inbox ${id}: the user's front desk asks this session for a status report. Call the inbox tool \`mine\`, which lists the request, and reply with \`answer\`, passing this id and a short report as \`text\`. This does not change your task and does not resume it: report where things stand and do nothing else.`
+const ID_SLOT = '0000-00-00-0000'
+const WAKE = new RegExp(
+  `^(?:<cross-session-message[^>]*>\\s*)?${wakeText(ID_SLOT)
+    .replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')
+    .replace(ID_SLOT, '(\\d{4}-\\d{2}-\\d{2}-[0-9a-f]{4})')}(?:\\s*<\\/cross-session-message>)?$`,
+)
 
 // The mod's whole memory. All three belong to this load of the module: they start empty at a
 // restart or a reload, and no event moves one from a session id to another (design memo, C32).
@@ -135,7 +150,7 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
     const who: Who | null = at === undefined ? null : at === where.storeDir ? FRONT_DESK : { role: 'work', ...(await locate(fs, at)) }
     if (who !== null) keep($, fs, where, who)
     const scanned = await scan(fs, where.storeDir)
-    const count = who === null ? 0 : who.role === 'front-desk' ? scanned.entries.filter(entry => entry.status === 'open').length : workView(scanned, who).answered.length
+    const count = who === null ? 0 : waitingCount(scanned, who)
     show(count > 0 ? `inbox ${count}` : undefined)
     return { where, scanned }
   } catch {
@@ -173,6 +188,25 @@ async function sessionDir($: EngineInterface): Promise<string | undefined> {
   }
 }
 
+/**
+ * Whether the store holds an open request addressed to this session under `id`. The store and the
+ * session's project and checkout are found as a scan finds them, and the one file is read. Any
+ * step that fails answers no.
+ */
+async function isAsked($: EngineInterface, id: string): Promise<boolean> {
+  try {
+    const fs = access($)
+    const where = await place($, fs)
+    const at = where === null ? undefined : await sessionDir($)
+    if (where === null || at === undefined || at === where.storeDir) return false
+    const who: Who = { role: 'work', ...(await locate(fs, at)) }
+    const parsed = parseEntry((await fs.read(join(layout(where.storeDir).entries, `${id}.md`))) ?? '')
+    return parsed.ok && parsed.entry.id === id && parsed.entry.kind === 'request' && parsed.entry.status === 'open' && addresses(parsed.entry, who)
+  } catch {
+    return false
+  }
+}
+
 function parse(text: string | null | undefined): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text ?? '')
@@ -182,22 +216,27 @@ function parse(text: string | null | undefined): Record<string, unknown> | null 
   }
 }
 
-/** Sends `inbox <id>` to every registered session `wants` picks. One that is gone loses its file. */
-async function nudge($: EngineInterface, where: Where, id: string, wants: (record: Record<string, unknown>) => boolean) {
-  const fs = access($)
+type Told = Record<string, unknown>
+const isFrontDesk = (record: Told) => record.role === 'front-desk'
+
+/** Sends `text` to every registered session `wants` picks. One that is gone loses its file. */
+async function tell($: EngineInterface, where: Where, text: string, wants: (record: Told) => boolean) {
   // With no id of its own to leave out, the session may nudge itself: one scan.
   const me = await $.session.id().catch(() => undefined)
-  for (const { name } of await fs.list(where.sessions)) {
-    const path = join(where.sessions, name)
-    const record = name.endsWith('.json') ? parse(await fs.read(path)) : null
-    if (record === null || typeof record.id !== 'string' || registryName(record.id) !== name) continue
+  for (const { path, record } of await registry(access($), where.storeDir)) {
     if (record.id === me || !wants(record)) continue
-    const sent = await $.session.send({ to: { sessionId: record.id }, text: `inbox ${id}` }).catch(() => null)
+    const sent = await $.session.send({ to: { sessionId: record.id }, text }).catch(() => null)
     if (sent?.isDelivered === false) await $.fs.remove(path).catch(() => {})
   }
 }
 
-/** After a call returned: a scan, and for a new or answered entry the nudges, from that scan's read. */
+/**
+ * After a call returned: a scan, and for a new or answered entry the messages, from that scan's
+ * read. Who is told depends on who has to act next. A posted request: the work sessions it is
+ * addressed to, with the sentence that wakes them. Any other post, and a reply to a request: the
+ * front desks, with a nudge. An answer to any other entry: the work sessions of its checkout,
+ * with a nudge.
+ */
 async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: string | null | undefined, isOwn: boolean) {
   try {
     const reply = parse(text)
@@ -206,9 +245,15 @@ async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: st
     // register; its entry is nudged for like any other.
     const seen = await look($, isOwn)
     if (seen === null || id === null) return
-    if (tool === 'post') await nudge($, seen.where, id, record => record.role === 'front-desk')
-    const dir = tool === 'answer' ? seen.scanned.entries.find(entry => entry.id === id)?.dir : undefined
-    if (dir !== undefined) await nudge($, seen.where, id, record => record.role === 'work' && record.dir === dir)
+    const entry = seen.scanned.entries.find(entry => entry.id === id)
+    const nudge = (wants: (record: Told) => boolean) => tell($, seen.where, `inbox ${id}`, wants)
+    if (tool === 'post') {
+      if (entry?.kind === 'request') await tell($, seen.where, wakeText(id), record => addresses(entry, record))
+      else await nudge(isFrontDesk)
+    } else if (tool === 'answer' && entry !== undefined) {
+      if (entry.kind === 'request') await nudge(isFrontDesk)
+      else await nudge(record => record.role === 'work' && record.dir === entry.dir)
+    }
   } catch {
     // the call's own result stands
   }
@@ -252,10 +297,21 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The one event at which the mod lets a turn start: the wake sentence for a request the store
+  // holds, open, for this session. The store decides it each time; the mod remembers nothing.
   on('session.receive', ($, e, next) => {
-    if (e.origin.kind !== 'peer' || !NUDGE.test(e.text.trim())) return next(e)
-    void look($, true)
-    return { consumed: 'an inbox nudge: the store was scanned' }
+    if (e.origin.kind !== 'peer') return next(e)
+    const text = e.text.trim()
+    if (NUDGE.test(text)) {
+      void look($, true)
+      return { consumed: 'an inbox nudge: the store was scanned' }
+    }
+    const id = WAKE.exec(text)?.[1]
+    if (id === undefined) return next(e)
+    return isAsked($, id).then(isOpenForMe => {
+      void look($, true)
+      return isOpenForMe ? next(e) : { consumed: 'an inbox request that is not open for this session: the store was scanned' }
+    })
   })
 
   for (const tool of TOOLS) {
