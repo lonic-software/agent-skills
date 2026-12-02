@@ -404,15 +404,18 @@ test('an inbox tool’s answer comes back unchanged, also one the mod cannot rea
   expect(w.inputs.map(e => { const { tool, kind, title } = e as Record<string, unknown>; return { tool, kind, title } }))
     .toEqual([{ tool: inboxTool('post'), kind: 'report', title: 't' }])
   await same('the server fell over')
+  expect(w.inputs.length).toBe(2)
 })
 
 test('an inbox tool’s answer comes back unchanged when the clock fails', async ($, on) => {
   record(on as never)
   let asked = 0
   on('clock.now', (() => { asked++; throw new Error('no clock') }) as never)
-  on('tool.call', { tool: /^mcp__plugin_inbox_inbox__/ }, (() => ({ result: [{ type: 'text', text: ON }], text: ON })) as never)
+  let reached = 0
+  on('tool.call', { tool: /^mcp__plugin_inbox_inbox__/ }, (() => { reached++; return { result: [{ type: 'text', text: ON }], text: ON } }) as never)
   const ran = await $.tool.call({ tool: inboxTool('mine') } as never) as { text?: string; result?: unknown }
   expect(asked).toBe(1)
+  expect(reached).toBe(1)
   expect(ran.text).toBe(ON)
   expect(ran.result).toEqual([{ type: 'text', text: ON }])
 })
