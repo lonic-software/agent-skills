@@ -11,7 +11,7 @@ import type { DeskKind, Kind, Status } from '../core/index.mjs'
 let activity = 0
 
 /** Every call into the engine that the world below answers for the mod. */
-type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every'
+type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.exists' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every'
 
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
@@ -83,6 +83,8 @@ function world(on: On, options: Options) {
     held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void> },
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
+    /** A file that is there and cannot be read. */
+    unreadable: undefined as string | undefined,
     /** This call into the engine fails every time it is made. */
     rejecting: undefined as Call | undefined,
     /** How many times that call was made and failed. */
@@ -136,6 +138,7 @@ function world(on: On, options: Options) {
       w.held.prefs = undefined
       await gate
     }
+    if (canon(e.path) === w.unreadable) throw new Error('fs.read failed: EACCES')
     const text = files.get(canon(e.path))
     if (text === undefined) throw missing('fs.read')
     return { value: text }
@@ -155,6 +158,10 @@ function world(on: On, options: Options) {
     if (isEntries && w.held.entries !== undefined) await w.held.entries
     activity += 1
     return { value } as never
+  })
+  on('fs.exists', async ($, e) => {
+    called('fs.exists')
+    return { value: files.has(canon(e.path)) || dirs.has(canon(e.path)) }
   })
   on('fs.stat', async ($, e) => {
     called('fs.stat')
@@ -436,7 +443,7 @@ test('the mod makes no store: nothing is written until the tools have made .sess
 // Clause 17, the desk-ask memo's C6 and the desk-relay memo's C11(1). The counts separate the
 // roles, and the front desk's two kinds count on the side that has to act. A front desk here shows
 // 6 (two open entries and four replies: one to a request, three to messages), where counting every
-// open entry gives 9, leaving its own kinds out 2, and counting requests alone 3. A work session
+// open entry gives 10, leaving its own kinds out 2, and counting requests alone 3. A work session
 // in `dir` shows 5 (one answer, one request for it and three messages for it), where its answered
 // entries alone give 1, with the requests 2, and with the replies 9. No count of one kind equals
 // that of the other, so a count that takes one for the other is told apart.
@@ -861,6 +868,8 @@ const FAILURES: Record<Call, Outcome> = {
   'session.info': off,
   'env.get': off,
   'fs.read': off,
+  // Asked only about a prompts file that could not be read, which no step here has.
+  'fs.exists': fine,
   // The store cannot be listed: no entries to count, and no registry files to nudge.
   'fs.list': { status: undefined, nudged: false, registered: true, swept: false },
   // No path can be looked at. `.sessions` is not seen, so nothing is registered; `.git` is not
@@ -1102,10 +1111,8 @@ test('a front desk keeps the last eight prompts the user sent, in a file that go
   // recorded as it entered.
   w.entering = () => ({ drop: 'a settings hook blocked it' })
   await after($.prompt.submit(said('holds a secret, and was blocked')))
-  w.entering = text => ({ text: text.replace('sk-1234', '[masked]') })
-  await after($.prompt.submit(said('second, through Remote Control', 'bridge')))
   w.entering = undefined
-  expect(w.typed('fd-40')).toEqual({ id: 'fd-40', typed: ['first, typed at the terminal', 'second, through Remote Control', 'second, through Remote Control'] })
+  expect(w.typed('fd-40')).toEqual({ id: 'fd-40', typed: ['first, typed at the terminal', 'second, through Remote Control'] })
   w.entering = text => ({ text: text.replace('sk-1234', '[masked]') })
   await after($.prompt.submit(said('the key is sk-1234, tell widgets')))
   w.entering = undefined
@@ -1125,6 +1132,13 @@ test('a front desk keeps the last eight prompts the user sent, in a file that go
   expect((w.typed('fd-40') as { typed: string[] }).typed.at(-1)).toBe(more.at(-1))
   writing.open()
   await settled()
+  expect((w.typed('fd-40') as { typed: string[] }).typed).toEqual([...more, 'sent while the disk is slow'])
+
+  // A file that is there and cannot be read just now keeps what it holds: the prompt sent then is
+  // not recorded, and the ones before it are not lost.
+  w.unreadable = '/store/.sessions/fd-40.typed'
+  await after($.prompt.submit(said('sent while the file cannot be read')))
+  w.unreadable = undefined
   expect((w.typed('fd-40') as { typed: string[] }).typed).toEqual([...more, 'sent while the disk is slow'])
 
   // A file that is not this session's record is started again, not added to.
@@ -1197,8 +1211,9 @@ test('a front desk shows no prompt suggestion, the engine’s or a plugin’s', 
   for (const suggestion of SUGGESTIONS) expect(await $.prompt.suggest(suggestion as never)).toEqual({ isShown: false })
   expect(desk.suggested).toEqual([])
   // A session that cannot be told from a front desk just now shows none either. (A preference file
-  // that cannot be read is the inbox off, as everywhere in the mod.)
-  for (const call of ['session.cwd', 'session.info', 'env.get', 'fs.stat'] as const) {
+  // that cannot be read is the inbox off, and a path that cannot be resolved is taken as spelled, as
+  // everywhere in the mod.)
+  for (const call of ['session.cwd', 'session.info', 'env.get'] as const) {
     desk.rejecting = call
     expect({ call, shown: await $.prompt.suggest(SUGGESTIONS[0] as never) }).toEqual({ call, shown: { isShown: false } })
     desk.rejecting = undefined

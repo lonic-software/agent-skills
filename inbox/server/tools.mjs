@@ -114,7 +114,7 @@ export function createTools({ fs, home, config = configDir({}, home), now = () =
       const { kind, title, body, item, ref } = args
       if (!isDeskKind(kind)) {
         if (who.role === 'front-desk') {
-          return refuse(`the front desk does not post a ${KINDS.includes(kind) ? kind : 'kind like that'}: it posts only a request or a message, with \`to\`; nothing was written`)
+          return refuse(`the front desk does not post ${KINDS.includes(kind) ? `an entry of kind "${kind}"` : 'a kind like that'}: it posts only a request or a message, with \`to\`; nothing was written`)
         }
         const posted = await store.post({ who, kind, title, body, item, ref })
         if (posted.refused) return refuse(posted.refused)

@@ -394,7 +394,7 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
       if (typeof body !== 'string') return { refused: 'body must be text' }
       if (!isOneLine(who.project) || !isOneLine(who.dir)) return { refused: 'the caller\'s directory and project must each be one line: a path with a line break cannot post' }
       body = body.replace(/\r\n?/g, '\n')
-      if (hasAnswerHeading(body)) return { refused: 'the body has a line "## Answer": that section holds only the user\'s answer, so a body may not carry one' }
+      if (hasAnswerHeading(body)) return { refused: 'the body has a line "## Answer": that section holds only the user\'s answer, so a body may not carry one. Where the body is the user\'s own words, ask them to send the words again without that line' }
       if (!isOneLine(item) || !isOneLine(ref)) return { refused: 'item and ref must each be one line' }
       const created = now().toISOString()
       for (let draw = 0; draw < ID_DRAWS; draw++) {
@@ -428,7 +428,7 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
           return { ...entry, answer: given, answered: now().toISOString(), status: 'answered' }
         }
         if (who.role !== 'front-desk') {
-          return { refused: `only the front desk answers a ${entry.kind}: a session whose cwd is the store directory ${dir}. A work session reads its answers with mine. Nothing changed` }
+          return { refused: `only the front desk answers an entry of kind "${entry.kind}": a session whose cwd is the store directory ${dir}. A work session reads its answers with mine. Nothing changed` }
         }
         if (entry.status !== 'open') return stateRefusal(entry, 'open')
         const answer = given !== '' ? given : entry.answer

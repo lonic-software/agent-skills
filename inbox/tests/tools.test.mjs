@@ -598,8 +598,10 @@ function desk(s) {
 // table in the entry module tells the two apart. Wrong implementation: one comparison of a kind to
 // either name, in any spelling, put back anywhere in the store, the server or the mod.
 test('the mod removes a file in one function, which removes a registry file and its prompts together', () => {
-  const lines = readFileSync(new URL('../hooks/register.ts', import.meta.url), 'utf8').split('\n')
-  const removal = /\.remove\s*\(|\bremove\b\s*[:,}]|\[\s*['"`]remove/
+  assert.deepEqual(readdirSync(new URL('../hooks/', import.meta.url)).filter(name => /\.(?:mjs|ts)$/.test(name)), ['register.ts'])
+  const lines = readFileSync(new URL('../hooks/register.ts', import.meta.url), 'utf8').split(/\r?\n/)
+  // The word anywhere in code, however the function is reached.
+  const removal = /\bremove\b/
   // The function's lines: from its header to the first line that closes it at the left margin.
   const from = lines.findIndex(line => /^async function forget\(/.test(line))
   assert.notEqual(from, -1)
@@ -610,7 +612,7 @@ test('the mod removes a file in one function, which removes a registry file and 
     if (n < from || n > to) assert.equal(removal.test(line) && !/^\s*(?:\*|\/\/)/.test(line), false, `hooks/register.ts:${n + 1} removes a file outside forget: ${line.trim()}`)
   })
   // The scan sees each spelling it exists to refuse.
-  for (const line of ['await $.fs.remove(path)', 'const { remove } = $.fs', "await $.fs['remove'](path)", 'void fs.remove (path)']) assert.equal(removal.test(line), true, line)
+  for (const line of ['await $.fs.remove(path)', 'const { remove } = $.fs', "await $.fs['remove'](path)", 'void fs.remove (path)', 'await $.fs.remove?.(path)', 'const rm = $.fs.remove', 'paths.map($.fs.remove)']) assert.equal(removal.test(line), true, line)
 })
 
 test('no source of the store, the server or the mod names a front desk kind: the table in the entry module is the one place', () => {
@@ -687,7 +689,7 @@ for (const kind of DESK_NAMES) {
     assert.match(fromWork.refused, new RegExp(`^only the front desk posts a ${kind}: a session whose cwd is the store directory`))
     // `to` does not let the front desk post anything else.
     for (const other of OTHER_KINDS) {
-      assert.match((await s.tools('post', { cwd: s.store, kind: other, to: WIDGETS, title: 't', body: 'b' })).refused, /^the front desk does not post a \w+: it posts only a request or a message/, other)
+      assert.match((await s.tools('post', { cwd: s.store, kind: other, to: WIDGETS, title: 't', body: 'b' })).refused, new RegExp(`^the front desk does not post an entry of kind "${other}": it posts only a request or a message`), other)
     }
     for (const [text, why] of K.refusedText) {
       const r = await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS }), ...text })
@@ -758,7 +760,7 @@ for (const kind of DESK_NAMES) {
     assert.equal((await s.tools('answer', { cwd: main, id: forMain, text: 'Idle.' })).status, 'answered')
     // An entry of another kind is still the front desk's to answer, and the refusal names its kind.
     const question = await ask(s.tools, main)
-    assert.match((await s.tools('answer', { cwd: main, id: question, text: 'x' })).refused, /^only the front desk answers a question: a session whose cwd is the store directory/)
+    assert.match((await s.tools('answer', { cwd: main, id: question, text: 'x' })).refused, /^only the front desk answers an entry of kind "question": a session whose cwd is the store directory/)
   })
 
   // Wrong implementations: letting a work session acknowledge it, so a reply is gone before the

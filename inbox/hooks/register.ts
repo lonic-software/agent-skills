@@ -41,7 +41,7 @@ const SENT_BY_USER: readonly string[] = ['composer', 'bridge']
 // The mod's whole memory. All three belong to this load of the module: they start empty at a
 // restart or a reload, and no event moves one from a session id to another (design memo, C32).
 // What the user sent at a front desk is not kept here but in a file beside the session's registry
-// file, which goes wherever that file goes: it belongs to one session id, and a reload finds it.
+// file, which goes wherever that file goes: it belongs to one session id, and a reload starts without it.
 let ticking: { cancel(): void } | undefined
 /** The registry file this load last wrote. */
 let registered: string | undefined
@@ -133,7 +133,9 @@ async function forget($: EngineInterface, path: string) {
  * At a front desk, asks that a prompt the user sent be added to the session's file of prompts,
  * which keeps the last few. The server reads that file, and lets the front desk pass on as the
  * user's words only a text that is in it. It runs in the registry's line, and its caller does not
- * wait for it: the prompt goes on at once, and a step that fails writes nothing and stops nothing. The session
+ * wait for it: the prompt goes on at once, and a step that fails writes nothing and stops nothing. A file
+ * that is there and cannot be read is left as it is, so one failed read does not cost the prompts
+ * kept before it; only a file that is missing, or is not this session's record, starts anew. The session
  * id is read in the link, as for the registry file. A work session records nothing, and nothing
  * is written before the tools have made `.sessions`.
  */
@@ -146,7 +148,15 @@ function record($: EngineInterface, text: string): Promise<void> {
     const id = await $.session.id()
     if (id === ended) return
     const path = typedPath(join(where.sessions, registryName(id)))
-    const kept = readTyped(await fs.read(path), id) ?? []
+    let kept: string[] | null
+    try {
+      kept = readTyped(await $.fs.read(path), id) ?? []
+    } catch {
+      // A read rejects for a missing file and for one it could not read. Only the first starts
+      // anew; a question about the file that fails too leaves the file alone.
+      kept = (await $.fs.exists(path)) ? null : []
+    }
+    if (kept === null) return
     await $.fs.write(path, `${JSON.stringify({ id, typed: [...kept, text].slice(-TYPED_KEEP) })}\n`)
   }).catch(() => {})
 }
@@ -347,8 +357,8 @@ export const register: Register = on => {
 
   // The timer goes only when this plugin is unloaded. After any other end the process either exits,
   // and takes the timer along, or goes on, and still needs its scans. Nothing that comes after an
-  // end but a start event writes the ended id's file again: a clear or a resume gives the session
-  // another id, which the next scan registers.
+  // end but a start event writes the ended id's file again: a clear, or a resume of another session,
+  // moves this process to another id, which the next scan registers.
   on('session.end', async ($, e, next) => {
     ended = e.sessionId
     if (e.reason === 'unload') ticking?.cancel()
