@@ -47,6 +47,8 @@ const STARTED = new RegExp(`^backgrounded · ([0-9a-f]{${SHORT_ID}})`)
 const QUOTE_MAX = 2000
 /** How many calls the mod remembers having asked about, the oldest dropped first. */
 const ASKED_KEEP = 16
+/** How long a session's start waits for the `start` tool to be declared. A clock wait is the hook's own time, so it stays well under a hook's budget. */
+const START_WAIT_MS = 2000
 /** Who raised a call the model made in the session's own loop, as the engine names it. */
 const MODEL = { plugin: 'engine', tier: 'core' } as const
 
@@ -323,7 +325,10 @@ async function isAsked($: EngineInterface, id: string, kind: DeskKind): Promise<
  * compares them. The one file is read, and nothing is remembered: the same nudge is asked about
  * anew each time. A step that fails answers no: a directory or a platform that cannot be had, a
  * preference file or an entry that cannot be read. A path that cannot be resolved is not such a
- * step: it is compared as spelled, as everywhere in the mod.
+ * step: it is compared as spelled. That is sound where, as here, being equal is what lets
+ * something go on: equal normalized spellings name one directory, and a mismatch answers no. The
+ * one test where being different lets something go on resolves both sides
+ * (`checkoutStanding`).
  */
 async function isForUser($: EngineInterface, id: string): Promise<boolean> {
   try {
@@ -359,7 +364,7 @@ async function startRefusal($: EngineInterface, to: unknown, to_dir: unknown): P
   if (!files.some(project => project.checkouts.includes(to_dir))) return `${JSON.stringify(to_dir)} is not a checkout the inbox lists for ${JSON.stringify(to)}: take \`to_dir\` from \`projects\` in \`mine\`, spelled as it is there`
   const standing = await checkoutStanding(fs, where.storeDir, to_dir)
   if (standing === 'store') return `${JSON.stringify(to_dir)} is the inbox store itself: a session there would be a second front desk`
-  if (standing === 'unresolved') return `where ${JSON.stringify(to_dir)} leads could not be read, so it cannot be told from the inbox store`
+  if (standing === 'unresolved') return `${JSON.stringify(to_dir)} cannot be told from the inbox store: where it leads, or where the store does, could not be read`
   if (standing !== 'dir') return `${JSON.stringify(to_dir)} is listed for ${JSON.stringify(to)} and is not a directory now`
   return null
 }
@@ -465,9 +470,15 @@ export const register: Register = on => {
     void look($, true)
     // The engine awaits a process's first `session.start` so that a tool declared in it is on the
     // list by the first turn, and a tool can be declared once the session is bound, which it is
-    // when `next` has returned. So the declaration is awaited here; it fails nothing.
+    // when `next` has returned. So the declaration is awaited here, for `START_WAIT_MS` at most:
+    // nothing else bounds a read that never settles, and every session that loads the plugin
+    // passes here before its first prompt. Past the bound the declaration goes on by itself, and
+    // the tool is listed from a later prompt, if the read ever answers. A clock that fails counts
+    // as the bound having passed. The declaration fails nothing.
     const begun = await next(e)
-    await offerStart($)
+    const waited = new AbortController()
+    await Promise.race([offerStart($), $.clock.sleep(START_WAIT_MS, { signal: waited.signal }).catch(() => {})])
+    waited.abort()
     return begun
   })
 

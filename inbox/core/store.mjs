@@ -242,16 +242,22 @@ export async function knownProjects(fs, dir) {
 /**
  * What a listed checkout is now, for a start: `store` when it is the store's own directory (a
  * session there would be a second front desk), `dir` when it is any other directory, `unresolved`
- * when it is a directory and where it lands cannot be had, else `gone`. A directory that cannot be
- * resolved is not compared as spelled: it may be a link to the store.
+ * when it is a directory and that cannot be told, else `gone`. Being another directory than the
+ * store is what lets a start go on, so a spelling shows nothing here: a link is spelled otherwise
+ * than the store it leads to. Both the store (`dir`) and the checkout are resolved in this one
+ * place, whatever the caller already resolved, and where either cannot be, or the file access
+ * cannot resolve at all, the answer is `unresolved`. Equal resolved paths are the test, which is
+ * not file identity: a hard link or a case alias of the store that a resolver leaves as spelled
+ * passes as `dir`.
  * @returns {Promise<'dir' | 'gone' | 'store' | 'unresolved'>}
  */
 export async function checkoutStanding(fs, dir, checkout) {
   if ((await fs.stat(checkout))?.kind !== 'dir') return 'gone'
   if (typeof fs.realpath !== 'function') return 'unresolved'
+  const store = await fs.realpath(dir)
   const real = await fs.realpath(checkout)
-  if (real === null) return 'unresolved'
-  return real === dir ? 'store' : 'dir'
+  if (store === null || real === null) return 'unresolved'
+  return real === store ? 'store' : 'dir'
 }
 
 /**

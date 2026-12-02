@@ -11,7 +11,7 @@ import type { DeskKind, Kind, Status } from '../core/index.mjs'
 let activity = 0
 
 /** Every call into the engine that the world below answers for the mod. */
-type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every' | 'tool.register' | 'process.run'
+type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every' | 'clock.sleep' | 'tool.register' | 'process.run'
 
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
@@ -54,17 +54,20 @@ function world(on: On, options: Options) {
     return text === undefined ? undefined : JSON.parse(text)
   }
   /** Each of the mod's calls into the engine passes here on its way to its answer. */
+  const stall = async (call: Call) => {
+    if (w.stalled?.call === call) await w.stalled.until
+  }
   function called(call: Call) {
     activity += 1
     if (w.rejecting !== call) return
     w.failed += 1
     throw new Error(`${call} failed`)
   }
-  /** The kit's clock answers `clock.every`; an event has one answer, so this goes in front of it. */
+  /** The kit's clock answers `clock.every` and `clock.sleep`; an event has one answer, so this goes in front of it. */
   const onClock = ((name: string, ...rest: unknown[]) => {
     const answer = rest.pop() as (...args: unknown[]) => unknown
     const through = (...args: unknown[]) => {
-      if (name === 'clock.every') called('clock.every')
+      if (name === 'clock.every' || name === 'clock.sleep') called(name)
       return answer(...args)
     }
     return (on as unknown as (name: string, ...rest: unknown[]) => unknown)(name, ...rest, through)
@@ -80,6 +83,8 @@ function world(on: On, options: Options) {
     /** How many times the store's entries were listed: once per scan that got that far. */
     listings: 0,
     /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, the next write, or every listing of the entries. */
+    /** Every call of this kind waits until the promise settles: a read that does not answer. */
+    stalled: undefined as { call: Call; until: Promise<void> } | undefined,
     held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void>; register?: Promise<void> },
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
@@ -131,8 +136,9 @@ function world(on: On, options: Options) {
     },
   }
   const env: Record<string, string> = options.env ?? { HOME }
-  on('env.get', ($, e) => {
+  on('env.get', async ($, e) => {
     called('env.get')
+    await stall('env.get')
     return { value: env[e.name] }
   })
   file(PREFS, `inbox: on\nstore: ${options.store ?? '/store'}\n`)
@@ -140,6 +146,7 @@ function world(on: On, options: Options) {
 
   on('fs.read', async ($, e) => {
     called('fs.read')
+    await stall('fs.read')
     w.reads.push(e.path)
     if (e.path === PREFS && w.held.prefs !== undefined) {
       const gate = w.held.prefs
@@ -169,6 +176,7 @@ function world(on: On, options: Options) {
   })
   on('fs.stat', async ($, e) => {
     called('fs.stat')
+    await stall('fs.stat')
     const path = canon(e.path)
     if (path === '/store/.sessions' && w.held.sessions !== undefined) {
       const gate = w.held.sessions
@@ -201,12 +209,14 @@ function world(on: On, options: Options) {
     called('session.id')
     return { value: w.id }
   })
-  on('session.cwd', () => {
+  on('session.cwd', async () => {
     called('session.cwd')
+    await stall('session.cwd')
     return { value: options.cwd }
   })
-  on('session.info', () => {
+  on('session.info', async () => {
     called('session.info')
+    await stall('session.info')
     return { value: (options.platform === null ? {} : { platform: options.platform ?? 'macos' }) as never }
   })
   on('session.start', ($, e) => ({ cwd: options.cwd }) as never)
@@ -235,6 +245,7 @@ function world(on: On, options: Options) {
   })
   on('tool.register', async ($, e) => {
     called('tool.register')
+    await stall('tool.register')
     if (w.held.register !== undefined) await w.held.register
     w.tools.push(e)
     // The kit takes plain data only, and the engine raises no event for a `dispose()`: so that
@@ -1009,6 +1020,8 @@ const FAILURES: Record<Call, Outcome> = {
   'session.send': { ...fine, swept: false },
   'ui.status': { ...fine, status: 'never shown' },
   'clock.every': fine,
+  // The start does not wait for the tool's declaration, which goes on by itself.
+  'clock.sleep': fine,
   // The tool is not declared, and the session starts as it does without it.
   'tool.register': { ...fine, desk: true },
   // The call of `start` is the call's error, and it says that the program could not be run.
@@ -1490,7 +1503,27 @@ test('a listed checkout that leads to the store, or whose end cannot be read, is
   w.file('/store/projects/widgets.md', `${w.files.get('/store/projects/widgets.md')}- /work/to-store\n- /work/unread\n`)
   expect(await check($, { to: PROJECT, to_dir: SLOT })).toEqual(ASK)
   expect(await check($, { to: PROJECT, to_dir: '/work/to-store' })).toEqual({ decision: 'deny', reason: refused('"/work/to-store" is the inbox store itself: a session there would be a second front desk') })
-  expect(await check($, { to: PROJECT, to_dir: '/work/unread' })).toEqual({ decision: 'deny', reason: refused('where "/work/unread" leads could not be read, so it cannot be told from the inbox store') })
+  expect(await check($, { to: PROJECT, to_dir: '/work/unread' })).toEqual({ decision: 'deny', reason: refused('"/work/unread" cannot be told from the inbox store: where it leads, or where the store does, could not be read') })
+})
+
+// C13(j). Being another directory than the store is what lets a start go on, so the store is
+// resolved too. Wrong implementation: comparing where the checkout lands with the store's
+// directory as the mod holds it, which is a spelling when the store cannot be resolved.
+test('with the store itself unresolved, a checkout that leads to where the store really is is refused, at the ask and at the launch', async ($, on) => {
+  let isStoreResolved = true
+  const real = (path: string) => (path === '/work/to-real' ? '/real/store' : path === '/store' && !isStoreResolved ? undefined : path)
+  const w = world(on, { cwd: '/store', id: 'fd-48', real: real as (path: string) => string })
+  known(w)
+  w.mkdir('/work/to-real')
+  w.file('/store/projects/widgets.md', `${w.files.get('/store/projects/widgets.md')}- /work/to-real\n`)
+  const input = { to: PROJECT, to_dir: '/work/to-real' }
+  const untold = refused('"/work/to-real" cannot be told from the inbox store: where it leads, or where the store does, could not be read')
+  // While the store resolves, the checkout lands elsewhere: asked about.
+  expect((await check($, input)).decision).toBe('ask')
+  isStoreResolved = false
+  expect(await run($, 'call-1', input)).toEqual({ deny: untold })
+  expect(await check($, input)).toEqual({ decision: 'deny', reason: untold })
+  expect(w.runs).toEqual([])
 })
 
 // C10(b). Wrong implementations: launching without the lookup, keeping the call after its launch,
@@ -1601,9 +1634,9 @@ test('a start reports the id the program printed, and anything else as the callâ
 })
 
 // C10(f) and (h). Wrong implementations: declaring the tool wherever the mod loads, or wherever
-// the session cannot be told from a front desk; a start that waits on, or fails with, the
-// declaration.
-test('the tool is declared at a front desk, with its rules beside it, and a session start neither waits for that nor fails with it', async ($, on) => {
+// the session cannot be told from a front desk; a start that does not wait for the declaration,
+// or fails with it.
+test('the tool is declared at a front desk, with its rules beside it, and a session start waits for that and does not fail with it', async ($, on) => {
   const w = world(on, { cwd: '/store', id: 'fd-43' })
   w.makeStore()
   await start($, '/store')
@@ -1639,7 +1672,6 @@ test('the tool is declared at a front desk, with its rules beside it, and a sess
     expect({ rule, has: description.includes(rule) }).toEqual({ rule, has: true })
   }
 
-
   // A second start in the same process declares it again. The start waits for the declaration:
   // the engine awaits a process's first start so that the tool is listed by the first turn.
   let declare = () => {}
@@ -1659,6 +1691,28 @@ test('the tool is declared at a front desk, with its rules beside it, and a sess
   await start($, '/store')
   expect(w.tools.length).toBe(2)
 })
+
+// C13(k). The wait for the declaration is bounded by the clock. Each row holds one kind of call
+// the declaration makes; the bound is one race around all of it, so the rows are samples of where
+// it can stall. Wrong implementations: a wait with no bound, a bound that cancels the declaration.
+for (const call of ['session.info', 'env.get', 'fs.read', 'fs.stat', 'session.cwd', 'tool.register'] as const) {
+  test(`with ${call} not answering, a front desk's start returns when two seconds have passed, and the tool is declared once the call answers`, async ($, on) => {
+    const w = world(on, { cwd: '/store', id: 'fd-47' })
+    w.makeStore()
+    const held = gate()
+    w.stalled = { call, until: held.closed }
+    const begun = $.session.start({ cwd: '/store' } as never)
+    expect(await returns(begun)).toBe(false)
+    await w.clock.advance(1999)
+    expect(await returns(begun)).toBe(false)
+    await w.clock.advance(1)
+    expect(await begun).toEqual({ cwd: '/store' })
+    expect(w.tools).toEqual([])
+    held.open()
+    await settled()
+    expect(w.tools.map(tool => tool.name)).toEqual(['start'])
+  })
+}
 
 test('a work session is declared no start tool, is refused one, and launches nothing', async ($, on) => {
   const w = world(on, { cwd: REPO, id: 'work-44' })

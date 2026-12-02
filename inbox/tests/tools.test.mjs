@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { DESK_KINDS, KINDS, createStore, isDeskKind, pairChanges, parseEntry, projectSlug, scan, serializeEntry, statusPairs } from '../core/index.mjs'
+import { DESK_KINDS, KINDS, checkoutStanding, createStore, isDeskKind, pairChanges, parseEntry, projectSlug, scan, serializeEntry, statusPairs } from '../core/index.mjs'
 import { nodeFs } from '../server/node-fs.mjs'
 import { TOOLS, createTools } from '../server/tools.mjs'
 
@@ -1134,4 +1134,43 @@ test("the front desk's mine lists each known project with the checkouts that are
 
   // A work session is shown no list of projects.
   assert.equal('projects' in (await s.tools('mine', { cwd: main })), false)
+})
+
+// C13(j). Being another directory than the store is what lets a start go on, so nothing but two
+// resolved paths that differ answers `dir`. The table is every standing of the checkout against
+// every standing of the store. Wrong implementations: comparing with the store's directory as it
+// was passed in, and comparing a path that cannot be resolved as it is spelled.
+test('a checkout is another directory than the store only when both resolve, to different paths', async () => {
+  const STORE = '/spelled/store'
+  const checkouts = {
+    'not a directory': { path: '/work/file', kind: 'file', real: '/work/file' },
+    'resolving to the store': { path: '/work/to-store', kind: 'dir', real: '/real/store' },
+    'resolving elsewhere': { path: '/work/slot', kind: 'dir', real: '/real/slot' },
+    'not resolvable': { path: '/work/unread', kind: 'dir', real: null },
+    // What a fallback to the spelling would compare equal with the store's spelling.
+    'not resolvable, spelled as the store': { path: STORE, kind: 'dir', real: null },
+  }
+  const stores = { 'that resolves': '/real/store', 'that does not': null }
+  const expected = {
+    'that resolves': { 'not a directory': 'gone', 'resolving to the store': 'store', 'resolving elsewhere': 'dir', 'not resolvable': 'unresolved', 'not resolvable, spelled as the store': 'unresolved' },
+    'that does not': { 'not a directory': 'gone', 'resolving to the store': 'unresolved', 'resolving elsewhere': 'unresolved', 'not resolvable': 'unresolved', 'not resolvable, spelled as the store': 'unresolved' },
+  }
+  const stat = async path => {
+    const found = Object.values(checkouts).find(c => c.path === path)
+    return found ? { kind: found.kind, mtimeMs: 1 } : null
+  }
+  const got = {}
+  for (const [storeIs, storeReal] of Object.entries(stores)) {
+    got[storeIs] = {}
+    for (const [name, checkout] of Object.entries(checkouts)) {
+      // The store's spelling is asked about last in the table: where it is also a checkout, the
+      // checkout's own standing answers.
+      const realpath = async path => (path === checkout.path ? checkout.real : path === STORE ? storeReal : null)
+      got[storeIs][name] = await checkoutStanding({ stat, realpath }, STORE, checkout.path)
+    }
+  }
+  assert.deepEqual(got, expected)
+  // A file access that cannot resolve a path: nothing is told apart.
+  assert.equal(await checkoutStanding({ stat }, STORE, '/work/slot'), 'unresolved')
+  assert.equal(await checkoutStanding({ stat }, STORE, '/work/file'), 'gone')
 })
