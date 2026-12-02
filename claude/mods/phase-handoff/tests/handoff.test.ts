@@ -270,3 +270,180 @@ test('with nothing drawing the session, a recent prompt does not hold the handof
   await clock.advance(1_000)
   expect(seen.commands).toEqual(['/clear'])
 })
+
+// With the inbox on, a handoff no longer waits for the user: what they need to
+// read is posted. The mod sees that only as an inbox tool call of the main
+// session, started since their last typed message and answered on.
+const inboxTool = (name: string) => `mcp__plugin_inbox_inbox__${name}`
+const ON = JSON.stringify({ inbox: 'on', id: '2026-12-02-0a1b' })
+const OFF = JSON.stringify({ inbox: 'off', message: 'The inbox is off.' })
+const REFUSED = JSON.stringify({ inbox: 'on', refused: 'kind must be question, review or report' })
+
+function later() {
+  let resolve: (text: string) => void = () => {}
+  const promise = new Promise<string>(r => { resolve = r })
+  return { promise, resolve }
+}
+
+type Engine = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[0]
+
+// Stands in for the inbox server. `call` runs one tool call to its answer;
+// `start` returns once the call has reached the server, its answer still owed.
+function inboxWorld($: Engine, on: On) {
+  const clock = mock.clock(on)
+  record(on as never)
+  const replies: Array<string | Promise<string>> = []
+  const arrived: Array<() => void> = []
+  const inputs: unknown[] = []
+  on('tool.call', { tool: /^mcp__plugin_inbox_inbox__/ }, (async (_: unknown, e: unknown) => {
+    inputs.push(e)
+    arrived.shift()?.()
+    const text = await replies.shift()
+    return { result: [{ type: 'text', text }], text }
+  }) as never)
+  const start = async (name: string, reply: string | Promise<string>, more: object = {}) => {
+    replies.push(reply)
+    const here = new Promise<void>(r => arrived.push(r))
+    const done = $.tool.call({ tool: inboxTool(name), ...more } as never) as Promise<{ text?: string; result?: unknown }>
+    await here
+    return { done }
+  }
+  return {
+    clock,
+    inputs,
+    start,
+    call: async (name: string, reply: string, more: object = {}) => (await start(name, reply, more)).done,
+    typed: () => $.prompt.submit({ text: 'what did slice 2 change?', origin: user } as never),
+    handoff: () => $.tool.call({ tool: TOOL, prompt: 'next' } as never),
+  }
+}
+
+type World = ReturnType<typeof inboxWorld>
+
+const holdRows: Array<[string, 'scheduled' | 'held', (w: World) => Promise<unknown>]> = [
+  ['(a) an inbox call answered on since the typed message', 'scheduled', async w => {
+    await w.typed()
+    expect((await w.call('mine', ON)).text).toBe(ON)
+  }],
+  ['(b) the answered call came before the typed message', 'held', async w => {
+    await w.call('mine', ON)
+    await w.clock.advance(1_000)
+    await w.typed()
+  }],
+  ['(c) a call started before the typed message and answered on after it', 'held', async w => {
+    const reply = later()
+    const running = await w.start('post', reply.promise)
+    await w.clock.advance(1_000)
+    await w.typed()
+    await w.clock.advance(1_000)
+    reply.resolve(ON)
+    expect((await running.done).text).toBe(ON)
+  }],
+  ['(d) a call answered on, then a call answered refused', 'held', async w => {
+    await w.typed()
+    await w.call('post', ON)
+    await w.clock.advance(1_000)
+    await w.call('post', REFUSED)
+  }],
+  ['(d) a call answered on, then a call whose answer is not JSON', 'held', async w => {
+    await w.typed()
+    await w.call('post', ON)
+    await w.clock.advance(1_000)
+    await w.call('mine', 'the server fell over')
+  }],
+  ['(d) a call answered on, then one answered refused in the same millisecond', 'held', async w => {
+    await w.typed()
+    await w.call('post', ON)
+    await w.call('post', REFUSED)
+  }],
+  ['(d) a call answered on, then a call that fails', 'held', async w => {
+    await w.typed()
+    await w.call('post', ON)
+    await w.clock.advance(1_000)
+    const failed = await w.call('post', Promise.reject(new Error('the server is gone')) as never).then(() => 'answered', () => 'failed')
+    expect(failed).toBe('failed')
+    expect(w.inputs.length).toBe(2)
+  }],
+  ['(e) a call answered off', 'held', async w => {
+    await w.typed()
+    await w.call('mine', OFF)
+  }],
+  ['(e) a call answered refused', 'held', async w => {
+    await w.typed()
+    await w.call('post', REFUSED)
+  }],
+  ['(e) a call whose answer is not JSON', 'held', async w => {
+    await w.typed()
+    await w.call('mine', 'the server fell over')
+  }],
+  ['(e) a subagent’s call answered on', 'held', async w => {
+    await w.typed()
+    expect((await w.call('mine', ON, { agentId: 'agent-1' })).text).toBe(ON)
+  }],
+  ['(e) a tool of another name answered on', 'held', async w => {
+    await w.typed()
+    expect((await w.call('list', ON)).text).toBe(ON)
+  }],
+  ['(f) two overlapping calls: the later-started answered refused, then the earlier-started answered on', 'held', async w => {
+    await w.typed()
+    const first = later()
+    const second = later()
+    const early = await w.start('post', first.promise)
+    await w.clock.advance(1_000)
+    const late = await w.start('post', second.promise)
+    await w.clock.advance(1_000)
+    second.resolve(REFUSED)
+    await late.done
+    first.resolve(ON)
+    expect((await early.done).text).toBe(ON)
+  }],
+]
+
+for (const [name, outcome, steps] of holdRows) {
+  test(`after a typed message, ${name}: the handoff is ${outcome}`, async ($, on) => {
+    const w = inboxWorld($, on)
+    await steps(w)
+    const ran = await w.handoff()
+    if (outcome === 'held') expect(ran.deny).toContain('Held')
+    else {
+      expect(ran.deny).toBeUndefined()
+      expect(JSON.stringify(ran.result)).toContain('Handoff scheduled')
+    }
+  })
+}
+
+test('an inbox tool’s answer comes back unchanged, also one the mod cannot read', async ($, on) => {
+  const w = inboxWorld($, on)
+  const same = async (reply: string) => {
+    const ran = await w.call('post', reply, { kind: 'report', title: 't' })
+    expect(ran.text).toBe(reply)
+    expect(ran.result).toEqual([{ type: 'text', text: reply }])
+  }
+  await same(ON)
+  expect(w.inputs.map(e => { const { tool, kind, title } = e as Record<string, unknown>; return { tool, kind, title } }))
+    .toEqual([{ tool: inboxTool('post'), kind: 'report', title: 't' }])
+  await same('the server fell over')
+  expect(w.inputs.length).toBe(2)
+})
+
+test('an inbox tool’s answer comes back unchanged when the clock fails', async ($, on) => {
+  record(on as never)
+  let asked = 0
+  on('clock.now', (() => { asked++; throw new Error('no clock') }) as never)
+  let reached = 0
+  on('tool.call', { tool: /^mcp__plugin_inbox_inbox__/ }, (() => { reached++; return { result: [{ type: 'text', text: ON }], text: ON } }) as never)
+  const ran = await $.tool.call({ tool: inboxTool('mine') } as never) as { text?: string; result?: unknown }
+  expect(asked).toBe(1)
+  expect(reached).toBe(1)
+  expect(ran.text).toBe(ON)
+  expect(ran.result).toEqual([{ type: 'text', text: ON }])
+})
+
+test('the denial of a held handoff says what to do with the inbox on and with it off', async ($, on) => {
+  const w = inboxWorld($, on)
+  await w.typed()
+  const ran = await w.handoff()
+  expect(ran.deny).toContain('`report`')
+  expect(ran.deny).toContain('`mine`')
+  expect(ran.deny).toContain('cannot be corrected')
+})

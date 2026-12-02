@@ -35,7 +35,9 @@ not reword a command to slip past it):
   AskUserQuestion outside the availability window is denied: park (queue-run §1d).
 
 **Enforced by the `phase-handoff` mod:** a `handoff` within ten minutes of a prompt the user typed
-is held until `/handoff now` (powerup's "not while the user is talking").
+is held until `/handoff now`, unless an inbox call of the main session, started since that prompt,
+was answered on and not refused (powerup's phase-boundary rule: with the inbox on, post and hand
+off; with it off, "not while the user is talking").
 
 **Gates the skills hold** (intent and the rule; the named section has the detail):
 - **Cite nothing you have not opened in this session** (design-doc's one rule; delivery §A).
