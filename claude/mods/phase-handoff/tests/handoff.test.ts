@@ -345,6 +345,12 @@ const holdRows: Array<[string, 'scheduled' | 'held', (w: World) => Promise<unkno
     await w.clock.advance(1_000)
     await w.call('post', REFUSED)
   }],
+  ['(d) a call answered on, then a call whose answer is not JSON', 'held', async w => {
+    await w.typed()
+    await w.call('post', ON)
+    await w.clock.advance(1_000)
+    await w.call('mine', 'the server fell over')
+  }],
   ['(e) a call answered off', 'held', async w => {
     await w.typed()
     await w.call('mine', OFF)
