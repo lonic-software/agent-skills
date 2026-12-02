@@ -127,13 +127,13 @@ async function forget($: EngineInterface, path: string) {
 /**
  * At a front desk, asks that a prompt the user sent be added to the session's file of prompts,
  * which keeps the last few. The server reads that file, and lets the front desk pass on as the
- * user's words only a text that is in it. It runs in the registry's line and is not waited for:
- * the prompt goes on at once, and a step that fails writes nothing and stops nothing. The session
+ * user's words only a text that is in it. It runs in the registry's line, and its caller does not
+ * wait for it: the prompt goes on at once, and a step that fails writes nothing and stops nothing. The session
  * id is read in the link, as for the registry file. A work session records nothing, and nothing
  * is written before the tools have made `.sessions`.
  */
-function record($: EngineInterface, text: string) {
-  void inLine(async () => {
+function record($: EngineInterface, text: string): Promise<void> {
+  return inLine(async () => {
     const fs = access($)
     const where = await place($, fs)
     if (where === null || (await sessionDir($)) !== where.storeDir) return
@@ -373,8 +373,8 @@ export const register: Register = on => {
   // What the user sends at a front desk is recorded, so that the server can tell their words from
   // the front desk's. A prompt the person does not see as typed, and a slash command's line, are
   // not their words to a session.
-  on('prompt.submit', ($, e, next) => {
-    if (SENT_BY_USER.includes(e.origin.kind) && e.isMeta !== true && e.command === undefined) record($, e.text)
+  on('prompt.submit', async ($, e, next) => {
+    if (SENT_BY_USER.includes(e.origin.kind) && e.isMeta !== true && e.command === undefined) void record($, e.text)
     return next(e)
   })
 
