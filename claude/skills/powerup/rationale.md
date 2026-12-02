@@ -39,5 +39,6 @@ prompt. The user decided (2026-12-01) that whether a handoff waits must never de
 they typed, and (2026-12-02, asked once) that with the inbox on the hold goes entirely: the agent
 posts its closing report, with the reply to their last message, and any open question to the inbox,
 then hands off after the usual countdown, which they can still cancel. The options not chosen: keep
-the hold for a session the user is typing in; remove it with a longer countdown. Design:
-`docs/design/2026-12-02-inbox-handoff.md`.
+the hold for a session the user is typing in; remove it with a longer countdown. With the inbox
+off the rule is unchanged on purpose: there is nowhere else to leave the reply, so the first
+decision is met only with the inbox on. Design: `docs/design/2026-12-02-inbox-handoff.md`.

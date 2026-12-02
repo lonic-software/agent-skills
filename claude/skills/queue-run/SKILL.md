@@ -138,8 +138,9 @@ stop after the current item instead of chaining blind.
 
 ## 4. Handoff
 
-Call `mcp__phase-handoff__handoff` as the **last action** of the session, then end the turn, except
-where powerup's phase-boundary rule holds a handoff near something the user typed. The
+Call `mcp__phase-handoff__handoff` as the **last action** of the session, then end the turn. A
+call made soon after something the user typed may be held by the phase-handoff mod: its denial says
+what to do, and powerup's phase-boundary rule has the rule in full. The
 prompt must stand alone, because it is all the next session knows. Start it with the same command that
 started this run (`/queue-run`, or a wrapper such as `/powerup-auto`; `/powerup:queue-run` and
 `/powerup:powerup-auto` when installed as the `powerup` plugin) so the same skills load again,

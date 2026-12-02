@@ -128,8 +128,8 @@ cache writes, dominate a session (`rationale.md`). So:
   inbox is off and the rest of this paragraph does not apply. With it on, read the answers `mine`
   lists for your checkout and acknowledge those for your item. Before a `handoff`, post what the
   user has not read and needs to, as one `report` entry: the reply to their last message and what
-  your closing message would have told them. When there is nothing for them to read, post nothing
-  and call `mine` instead, so that your last inbox call before the handoff is one that succeeded
+  your closing message would have told them. When there is nothing for them to read, as in most of an
+  unattended stretch, post nothing and call `mine` instead, so that your last inbox call before the handoff is one that succeeded
   after their last message. A question open to them, outside a queue run, is posted as a `question`
   entry with the item, and the handoff prompt names its id. Then call `handoff` without waiting for
   a "go", however recently they typed. Under a queue run a question is still handled as queue-run
@@ -137,9 +137,10 @@ cache writes, dominate a session (`rationale.md`). So:
   entry is its only copy. **With the inbox off, or when a post is refused and cannot be corrected,
   not while the user is talking:** if they sent a message in this turn or the last few, or a
   question to them is open, do not call `handoff`. Write the brief, say the handoff is ready, and
-  wait for their "go" (incident: `rationale.md`). The mod enforces both: a `handoff` within ten
-  minutes of a prompt or command the user typed is held, not counted down, unless an inbox call of
-  the main session, started since that message, was answered on and not refused. Its denial says
+  wait for their "go" (incident: `rationale.md`). The mod holds a `handoff` made within ten
+  minutes of a prompt or command the user typed, not counting it down, unless an inbox call of
+  the main session, started since that message, was answered on and not refused. That shows only
+  that the inbox answered, never that the reply was posted: posting is yours. Its denial says
   what to do next. A held handoff starts on their `/handoff now`; after a "go", call it again. In an
   unattended stretch, with no user message since the last handoff, boundaries hand off as above. `autoCompactWindow` (300k)
   is only the safety net for a session that runs long anyway. A finding that exists only in context

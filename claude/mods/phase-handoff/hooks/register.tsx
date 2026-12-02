@@ -298,13 +298,18 @@ export const register: Register = on => {
   })
 
   // Pass every inbox call on and return its answer as it came. What the mod
-  // keeps of it must never cost the caller the answer, so nothing here throws.
+  // keeps of it must never cost the caller the answer, so nothing of its own
+  // throws. A call that fails is passed on as it failed, and counts as not on.
   on('tool.call', { tool: INBOX_TOOL }, async ($, e, next) => {
     const start = e.agentId === undefined ? await $.clock.now().catch(() => undefined) : undefined
-    const ran = await next(e)
-    if (start !== undefined && (lastInbox === undefined || start >= lastInbox.start)) {
-      lastInbox = { start, on: answeredOn(ran?.text) }
+    const keep = (answered: boolean) => {
+      if (start !== undefined && (lastInbox === undefined || start >= lastInbox.start)) lastInbox = { start, on: answered }
     }
+    const ran = await next(e).catch((failed: unknown) => {
+      keep(false)
+      throw failed
+    })
+    keep(answeredOn(ran?.text))
     return ran
   })
 

@@ -351,6 +351,19 @@ const holdRows: Array<[string, 'scheduled' | 'held', (w: World) => Promise<unkno
     await w.clock.advance(1_000)
     await w.call('mine', 'the server fell over')
   }],
+  ['(d) a call answered on, then one answered refused in the same millisecond', 'held', async w => {
+    await w.typed()
+    await w.call('post', ON)
+    await w.call('post', REFUSED)
+  }],
+  ['(d) a call answered on, then a call that fails', 'held', async w => {
+    await w.typed()
+    await w.call('post', ON)
+    await w.clock.advance(1_000)
+    const failed = await w.call('post', Promise.reject(new Error('the server is gone')) as never).then(() => 'answered', () => 'failed')
+    expect(failed).toBe('failed')
+    expect(w.inputs.length).toBe(2)
+  }],
   ['(e) a call answered off', 'held', async w => {
     await w.typed()
     await w.call('mine', OFF)
