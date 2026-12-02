@@ -176,9 +176,9 @@ export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {})
 
 /**
  * Whether a work session is shown an entry: an open request addressed to it, or an entry of any
- * other kind from its project. `workView` and `statusPairs` both ask here and nowhere else, so
- * what `wait` compares is what `mine` lists. The mod's wake gate asks here too, for the one request
- * a wake names.
+ * other kind from its project. `workView`, `statusPairs` and the mod's wake gate all ask here, and
+ * none has a test of its own, so what `wait` compares and what a wake starts a turn for is what
+ * `mine` lists.
  */
 export function shownTo(entry, who) {
   return entry.kind === 'request' ? entry.status === 'open' && addresses(entry, who) : entry.project === who.project

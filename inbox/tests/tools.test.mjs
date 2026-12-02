@@ -810,9 +810,12 @@ test("a work session's wait ends for a request when its mine would list it or st
       assert.deepEqual([...pairs].sort(), [[question, 'open'], ...(row.shown && column.listed ? [[c.id, 'open']] : []), ...(row.shown && column.held ? [[c.id, 'open']] : [])].sort(), cell)
     }
   }
+})
 
-  // The front desk's `wait` is on every entry: it ends for the reply to its request and for the
-  // close, and not for a reply that came before the call.
+// C6, the front desk's side, which no item of C10 names: its `wait` is on every entry. Wrong
+// implementations: leaving requests, or answered ones, out of what the front desk waits on, so
+// that it sleeps past the reply it asked for. The third call is the one that fails for the second.
+test("the front desk's wait ends for the reply to its request and for the close, and not for a reply that came before the call", async () => {
   const s = setup()
   let at = Date.parse('2026-12-02T10:00:00Z')
   const t = toolsFor(s.home, { now: () => new Date(at) })
