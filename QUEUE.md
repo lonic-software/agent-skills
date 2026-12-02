@@ -88,10 +88,15 @@ first in importance and that the panel comes last; the rest of the order is not 
   the prompt is sent, not when it is written, so that none lands under the session that follows.
 - [ ] **16. Speaking up without a nudge.** The front desk speaks only when the posting session's
   line reaches it while it runs. An entry posted by a session without the mod, or while no front
-  desk was running, is found only by the count, `mine` and a `wait` loop. Speaking from the scan closes that, and
-  needs a record of what was told that has an owner across a session's end, clear, resume and
-  reload (deferred from part 1c, design memo `docs/design/2026-12-02-speak-up.md`, C5).
-- [ ] **17. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+  desk was running, is found only by the count, `mine` and a `wait` loop. Speaking from the scan
+  closes that, and needs a record of what was told that has an owner across a session's end, clear,
+  resume and reload (deferred from part 1c, design memo `docs/design/2026-12-02-speak-up.md`, C5).
+- [ ] **17. A request or a message that reaches an agent.** The sentence for a request or a message
+  is passed on to whichever loop of the addressed session it was delivered to, a subagent or a
+  teammate included, which can then reply in the session's place. The line for a question is taken
+  when it reaches an agent (part 1c); decide whether the two sentences should be too. Found in the
+  review of part 1c; the code is from parts 1a and 1b.
+- [ ] **18. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
   desk conversation. Last, after everything above.
 
 ## Decided against
