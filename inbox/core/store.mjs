@@ -177,9 +177,10 @@ export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {})
 /**
  * Whether a work session is shown an entry: an open request addressed to it, or an entry of any
  * other kind from its project. `workView` and `statusPairs` both ask here and nowhere else, so
- * what `wait` compares is what `mine` lists.
+ * what `wait` compares is what `mine` lists. The mod's wake gate asks here too, for the one request
+ * a wake names.
  */
-function shownTo(entry, who) {
+export function shownTo(entry, who) {
   return entry.kind === 'request' ? entry.status === 'open' && addresses(entry, who) : entry.project === who.project
 }
 
@@ -238,13 +239,13 @@ export function statusPairs(scanned, who) {
 export function pairChanges(before, scanned, who) {
   const pairs = statusPairs(scanned, who)
   const held = new Set(scanned.unreadable.map(u => basename(u.path).replace(/\.md$/, '')))
-  const now = new Map(scanned.entries.map(entry => [entry.id, entry.status]))
+  const scannedStatus = new Map(scanned.entries.map(entry => [entry.id, entry.status]))
   const changes = []
   for (const [id, status] of pairs) if (before.get(id) !== status) changes.push({ id, status })
   for (const [id, status] of before) {
     if (pairs.has(id)) continue
     if (held.has(id)) pairs.set(id, status)
-    else changes.push({ id, status: now.get(id) ?? 'done' })
+    else changes.push({ id, status: scannedStatus.get(id) ?? 'done' })
   }
   return { changes, pairs }
 }

@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { ID_RE, addresses, configDir, dirname, homeDir, join, layout, locate, parseEntry, readPrefs, realDir, registry, scan, waitingCount } from '../core/index.mjs'
+import { ID_RE, addresses, configDir, dirname, homeDir, join, layout, locate, parseEntry, readPrefs, realDir, registry, scan, shownTo, waitingCount } from '../core/index.mjs'
 import type { ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
@@ -201,7 +201,7 @@ async function isAsked($: EngineInterface, id: string): Promise<boolean> {
     if (where === null || at === undefined || at === where.storeDir) return false
     const who: Who = { role: 'work', ...(await locate(fs, at)) }
     const parsed = parseEntry((await fs.read(join(layout(where.storeDir).entries, `${id}.md`))) ?? '')
-    return parsed.ok && parsed.entry.id === id && parsed.entry.kind === 'request' && parsed.entry.status === 'open' && addresses(parsed.entry, who)
+    return parsed.ok && parsed.entry.id === id && parsed.entry.kind === 'request' && shownTo(parsed.entry, who)
   } catch {
     return false
   }

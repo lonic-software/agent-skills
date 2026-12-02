@@ -71,7 +71,7 @@ export const TOOLS = [
   },
   {
     name: 'wait',
-    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. Nothing else starts a turn for an entry, but for a request in the work session it is addressed to, where Claude Code's mod runs: a front desk left unwatched calls this in a loop.`,
+    description: `Blocks until an entry that concerns you appears or changes status, or until \`minutes\` have passed (at most ${MAX_WAIT_MINUTES}, the default). Then call \`mine\`. A change may name an entry \`mine\` no longer lists: a request another session has answered (\`answered\`), or an entry that was closed (\`done\`). Nothing else starts a turn for an entry, but for a request in the work session it is addressed to, where Claude Code's mod runs: a front desk left unwatched calls this in a loop.`,
     inputSchema: {
       type: 'object',
       properties: {

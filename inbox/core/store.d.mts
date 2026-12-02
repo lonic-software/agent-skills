@@ -107,10 +107,15 @@ export function workView(scanned: Scanned, who: Place): WorkView
 export type Who = { role: 'front-desk' } | ({ role: 'work' } & Place)
 /** The status-line count: what waits for this session to act. */
 export function waitingCount(scanned: Scanned, who: Who): number
-/** The (id, status) pairs behind what `mine` returns to this caller. */
+/** Whether a work session is shown an entry: an open request addressed to it, or another kind of entry from its project. */
+export function shownTo(entry: Entry, who: Place): boolean
+/** The (id, status) pairs `wait` compares: for the front desk every scanned entry's, for a work session those of the entries its `mine` lists. */
 export function statusPairs(scanned: Scanned, who: Who): Map<string, Status>
 
-/** What changed since `before`, and the pairs to compare the next scan with. */
+/**
+ * What changed since `before`, and the pairs to compare the next scan with. An id no longer among
+ * the pairs is reported with its entry's status while the entry is still in `entries/`, else as done.
+ */
 export function pairChanges(
   before: Map<string, Status>,
   scanned: Scanned,

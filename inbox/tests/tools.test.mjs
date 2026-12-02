@@ -762,6 +762,7 @@ test("a work session's wait ends for a request when its mine would list it or st
     { name: 'a session it is addressed to answers it', first: c => c.post(), then: c => c.reply(), change: 'answered' },
     { name: 'the front desk closes it while open', first: c => c.post(), then: c => c.close(), change: 'done' },
     { name: 'its file becomes unreadable', first: c => c.post(), then: c => writeFileSync(c.entry(c.id), 'half a save'), held: true },
+    { name: 'it is posted and answered, and still in entries/', then: async c => (await c.post(), await c.reply()) },
     { name: 'it is posted, answered and closed', then: async c => (await c.post(), await c.reply(), await c.close()) },
     { name: 'answered before the first look, closed before the second', first: async c => (await c.post(), await c.reply()), then: c => c.close() },
   ]
@@ -809,4 +810,32 @@ test("a work session's wait ends for a request when its mine would list it or st
       assert.deepEqual([...pairs].sort(), [[question, 'open'], ...(row.shown && column.listed ? [[c.id, 'open']] : []), ...(row.shown && column.held ? [[c.id, 'open']] : [])].sort(), cell)
     }
   }
+
+  // The front desk's `wait` is on every entry: it ends for the reply to its request and for the
+  // close, and not for a reply that came before the call.
+  const s = setup()
+  let at = Date.parse('2026-12-02T10:00:00Z')
+  const t = toolsFor(s.home, { now: () => new Date(at) })
+  await t('mine', { cwd: s.store })
+  const { main } = widgets(s)
+  registered(s, 'w-main', work(WIDGETS, main))
+  const deskWait = during => {
+    let first = true
+    return toolsFor(s.home, {
+      now: () => new Date(at),
+      sleep: async ms => {
+        at += ms
+        if (!first) return
+        first = false
+        await during()
+      },
+    })('wait', { cwd: s.store, minutes: 1 })
+  }
+  const { id } = await t('post', { cwd: s.store, kind: 'request', to: WIDGETS })
+  const replied = await deskWait(() => t('answer', { cwd: main, id, text: 'Idle.' }))
+  assert.deepEqual({ changed: replied.changed, changes: replied.changes }, { changed: true, changes: [{ id, status: 'answered' }] })
+  const quiet = await deskWait(async () => {})
+  assert.deepEqual({ changed: quiet.changed, waited: quiet.waited_seconds }, { changed: false, waited: 60 })
+  const closed = await deskWait(() => t('mine', { cwd: s.store, ack: id }))
+  assert.deepEqual({ changed: closed.changed, changes: closed.changes }, { changed: true, changes: [{ id, status: 'done' }] })
 })
