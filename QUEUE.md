@@ -88,7 +88,7 @@ first in importance and that the panel comes last; the rest of the order is not 
   the prompt is sent, not when it is written, so that none lands under the session that follows.
 - [ ] **16. Speaking up without a nudge.** The front desk speaks only when the posting session's
   line reaches it while it runs. An entry posted by a session without the mod, or while no front
-  desk was running, is found only by the count and `mine`. Speaking from the scan closes that, and
+  desk was running, is found only by the count, `mine` and a `wait` loop. Speaking from the scan closes that, and
   needs a record of what was told that has an owner across a session's end, clear, resume and
   reload (deferred from part 1c, design memo `docs/design/2026-12-02-speak-up.md`, C5).
 - [ ] **17. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
