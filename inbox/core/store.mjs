@@ -213,7 +213,9 @@ export function waitingCount(scanned, who) {
 export function statusPairs(scanned, who) {
   const pairs = new Map()
   for (const entry of scanned.entries) {
-    if (who.role === 'front-desk' || entry.project === who.project) pairs.set(entry.id, entry.status)
+    // A work session waits on what its `mine` shows: of the requests, the open ones addressed to it.
+    const concerns = who.role === 'front-desk' || (entry.kind === 'request' ? entry.status === 'open' && addresses(entry, who) : entry.project === who.project)
+    if (concerns) pairs.set(entry.id, entry.status)
   }
   return pairs
 }

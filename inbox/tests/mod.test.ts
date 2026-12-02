@@ -942,6 +942,12 @@ test('a posted request wakes the work sessions it is addressed to, with the fixe
   await after($.tool.call({ tool: tool('post'), kind: 'request', to: PROJECT, to_dir: REPO } as never))
   expect(w.sends).toEqual([{ to: 'work-here', text: wakeText('2026-12-02-30a1') }])
 
+  // A scan that does not hold the new entry loses no wake: the reply says who was asked.
+  w.sends.length = 0
+  w.reply = { inbox: 'on', id: '2026-12-02-30a2', kind: 'request', status: 'open', project: PROJECT, dir: '/work/other' }
+  await after($.tool.call({ tool: tool('post'), kind: 'request', to: PROJECT, to_dir: '/work/other' } as never))
+  expect(w.sends).toEqual([{ to: 'work-elsewhere', text: wakeText('2026-12-02-30a2') }])
+
   // The front desk is never the one asked: the sentence sent to it is taken.
   expect((await after($.session.receive(wakeFor('2026-12-02-30a0')))).consumed).toBe(NOT_ASKED)
   expect(w.prompts).toEqual([])

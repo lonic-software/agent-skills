@@ -738,6 +738,33 @@ test('requests are listed apart: asked and replies at the front desk, requests i
   const fromThird = await t('mine', { cwd: third })
   assert.deepEqual({ requests: fromThird.requests, hasNote: 'request_note' in fromThird }, { requests: [], hasNote: false })
 
+  // `wait` returns for what `mine` shows: not for a request to another checkout, its reply or its
+  // close, and for a request the session is asked by.
+  const waiting = during => {
+    let first = true
+    return toolsFor(s.home, {
+      now: () => new Date(at),
+      sleep: async ms => {
+        at += ms
+        if (first) {
+          first = false
+          await during()
+        }
+      },
+    })
+  }
+  let late
+  const quiet = await waiting(async () => {
+    late = await request({ to: WIDGETS, to_dir: slot })
+    await t('answer', { cwd: slot, id: late, text: 'Idle.' })
+    await t('mine', { cwd: s.store, ack: late })
+    await t('mine', { cwd: s.store, ack: replied })
+  })('wait', { cwd: main, minutes: 1 })
+  assert.deepEqual({ changed: quiet.changed, waited: quiet.waited_seconds }, { changed: false, waited: 60 })
+  const told = await waiting(async () => (late = await request({ to: WIDGETS })))('wait', { cwd: main, minutes: 1 })
+  assert.deepEqual({ changed: told.changed, changes: told.changes }, { changed: true, changes: [{ id: late, status: 'open' }] })
+  await t('mine', { cwd: s.store, ack: late })
+
   // The count beside a request is of the registry as it is now.
   rmSync(join(s.store, '.sessions', 'w-slot.json'))
   assert.deepEqual((await t('mine', { cwd: s.store })).asked.map(e => e.registered), [1, 0, 1])

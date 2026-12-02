@@ -248,7 +248,9 @@ async function follow($: EngineInterface, tool: (typeof TOOLS)[number], text: st
     const entry = seen.scanned.entries.find(entry => entry.id === id)
     const nudge = (wants: (record: Told) => boolean) => tell($, seen.where, `inbox ${id}`, wants)
     if (tool === 'post') {
-      if (entry?.kind === 'request') await tell($, seen.where, wakeText(id), record => addresses(entry, record))
+      // The reply says what was posted, so a scan that could not read the new file loses no wake.
+      const asked = entry ?? (typeof reply?.project === 'string' && typeof reply.dir === 'string' ? { kind: reply.kind, project: reply.project, dir: reply.dir } : undefined)
+      if (asked?.kind === 'request') await tell($, seen.where, wakeText(id), record => addresses(asked, record))
       else await nudge(isFrontDesk)
     } else if (tool === 'answer' && entry !== undefined) {
       if (entry.kind === 'request') await nudge(isFrontDesk)
