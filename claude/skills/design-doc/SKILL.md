@@ -139,6 +139,15 @@ included. Data flow, state and contracts follow the ordinary design-first rules.
   - **The choices the user may disagree with**, listed at the end.
 - **Ask before drawing.** A few questions about intent (themes, density, character, what colour is
   for) before the first draft, when the user has not already said.
+- **The page holds the global rules. A component keeps its own.** A rule goes on the page only when
+  it binds more than one component, or is a choice the user would see and care about: a token, a
+  component and its states, a size, the order of things, what gives way when room runs out. How one
+  component keeps to it (its timing, its edge cases, its arithmetic, what a check refuses exactly)
+  is written with that component, as its comment, and held by its tests. The same goes for the
+  page's list of open choices for the user: real design choices only, never notes on how a thing
+  was built or what is temporary. A review finding about one component's behaviour is fixed in its
+  code and tests, not by a new row on the page. A page that grows with every slice is the symptom:
+  the user has to read and decide all of it, and the rules that matter get lost among the rest.
 - **Settled means the user said so.** Iterate on the page with the user until they accept it, and
   their acceptance is the close. No attacker or grounder grades it.
 - **Then the whole UI follows it.** Every screen is built only from the approved system's tokens and
