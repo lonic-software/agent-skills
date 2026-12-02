@@ -3,7 +3,7 @@
 
 import { KINDS, configDir, createStore, ensureStore, frontDeskView, isAbsolute, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, statusPairs, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.4.0' }
+export const SERVER = { name: 'inbox', version: '0.4.1' }
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
@@ -90,7 +90,7 @@ const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * and the id source are the tests' to replace.
  * @param {{ fs: import('../core/index.mjs').WriteAccess, home: string, config?: string | null, now?: () => Date, sleep?: (ms: number) => Promise<void>, randomHex?: () => string, pollMs?: number }} deps
  */
-export function createTools({ fs, home, config = configDir({}, home), now = () => new Date(), sleep = defaultSleep, randomHex, pollMs = 2000 }) {
+export function createTools({ fs, home, config = configDir({}, home), now = () => new Date(), sleep = defaultSleep, randomHex, pollMs = 10_000 }) {
   // The (store, project, checkout) triples this process has already written to their project
   // file: the preference file can name another store while the server runs. The file is a record
   // of where the user's projects are, so failing to write it fails no call.
