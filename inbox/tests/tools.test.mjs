@@ -495,3 +495,14 @@ test('with a configuration directory given, the preference file and the default 
   // The other profile's tools, with no directory given, still read ~/.claude and stay off.
   assert.equal((await s.tools('mine', { cwd: s.work })).inbox, 'off')
 })
+
+test('with a configuration directory that cannot be told, every tool answers off, says why, and reads no preference file', async () => {
+  const s = setup({ prefs: 'inbox: on\n' })
+  const tools = toolsFor(s.home, { config: null })
+  for (const name of NAMES) {
+    const r = await tools(name, { cwd: s.work, kind: 'question', title: 't', body: 'b', id: 'x', text: 't' })
+    assert.equal(r.inbox, 'off', name)
+    assert.match(r.message, /CLAUDE_CONFIG_DIR is set to a path that is not absolute/, name)
+  }
+  assert.equal(existsSync(s.store), false)
+})

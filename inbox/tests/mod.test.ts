@@ -668,6 +668,15 @@ test('with CLAUDE_CONFIG_DIR set, a preference file under ~/.claude does not tur
   expect(w.registry('work-cfg2')).toBeUndefined()
 })
 
+test('with a CLAUDE_CONFIG_DIR that is not absolute the mod reads no preference file', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-cfg3', env: { HOME, CLAUDE_CONFIG_DIR: '.claude-work' } })
+  w.makeStore()
+  w.file(PREFS, 'inbox: on\nstore: /store\n')
+  w.file('.claude-work/lonic/inbox.md', 'inbox: on\nstore: /store\n')
+  await turn($)
+  expect(w.registry('work-cfg3')).toBeUndefined()
+})
+
 test('elsewhere the home directory is HOME', async ($, on) => {
   const w = world(on, { cwd: REPO, id: 'work-20b', env: TWO_HOMES, platform: 'wsl' })
   twoHomes(w)

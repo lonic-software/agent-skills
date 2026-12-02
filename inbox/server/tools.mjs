@@ -8,7 +8,10 @@ export const SERVER = { name: 'inbox', version: '0.4.0' }
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
 
-const off = config => `The inbox is off, and nothing was written. It is on when the file ${prefsPath(config)} has the line "inbox: on".`
+const off = config =>
+  config === null
+    ? 'The inbox is off, and nothing was written: CLAUDE_CONFIG_DIR is set to a path that is not absolute, so the preference file cannot be found.'
+    : `The inbox is off, and nothing was written. It is on when the file ${prefsPath(config)} has the line "inbox: on".`
 
 const cwd = {
   type: 'string',
@@ -85,7 +88,7 @@ const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * `home` is the user's home directory and `config` Claude Code's configuration directory, where
  * the preference file is looked for (`.claude` under home when not given). The clock, the sleep
  * and the id source are the tests' to replace.
- * @param {{ fs: import('../core/index.mjs').WriteAccess, home: string, config?: string, now?: () => Date, sleep?: (ms: number) => Promise<void>, randomHex?: () => string, pollMs?: number }} deps
+ * @param {{ fs: import('../core/index.mjs').WriteAccess, home: string, config?: string | null, now?: () => Date, sleep?: (ms: number) => Promise<void>, randomHex?: () => string, pollMs?: number }} deps
  */
 export function createTools({ fs, home, config = configDir({}, home), now = () => new Date(), sleep = defaultSleep, randomHex, pollMs = 2000 }) {
   // The (store, project, checkout) triples this process has already written to their project

@@ -36,6 +36,7 @@ marker() { # cwd → the marker path when it exists
 skills_dir() { # marker → its skills dir, else the installed one
   local d; d=$(sed -n 's/^skills_dir=//p' "$1" | head -n 1)
   [ -d "$d" ] || d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+  [ -d "$d" ] || d="$(dirname "$0")/../skills"
   printf '%s\n' "$d"
 }
 
@@ -124,7 +125,7 @@ self_test() {
   memo() { printf '## Modification targets\n\n| target | censused by |\n|---|---|\n'; local t; for t in "$@"; do printf '| `%s` | F1 |\n' "$t"; done
            printf '\n## Evidence ledger\n\n| ID | Proposition | Status |\n|---|---|---|\n| C1 | short | open |\n\n## Facts\n'; }
   hook() { # tool json-input-fields → hook output
-    printf '{"tool_name":"%s","cwd":"%s","tool_input":%s}' "$1" "$tmp/r" "$2" | bash "$self"
+    printf '{"tool_name":"%s","cwd":"%s","tool_input":%s}' "$1" "$tmp/r" "$2" | CLAUDE_CONFIG_DIR="$tmp/cfg" bash "$self"
   }
   check() { # name want(deny|allow) text tool input
     local name=$1 want=$2 text=$3; out=$(hook "$4" "$5")

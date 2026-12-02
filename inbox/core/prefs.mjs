@@ -32,16 +32,19 @@ export function homeDir(env, platform) {
 }
 
 /**
- * Claude Code's configuration directory: CLAUDE_CONFIG_DIR where it names an absolute path, else
- * `.claude` under the home directory. The server and the mod both call this. A value that is empty
- * or not absolute counts as unset, because the server and a session can run in different
- * directories and would read it as two places.
+ * Claude Code's configuration directory: CLAUDE_CONFIG_DIR where it is set, else `.claude` under
+ * the home directory. The server and the mod both call this. An empty value counts as unset. A
+ * value that is set and not absolute gives null, and the inbox is then off: the server and a
+ * session can run in different directories and would read a relative path as two places, and
+ * `~/.claude` would be another profile's file.
  * @param {{ CLAUDE_CONFIG_DIR?: string | null }} env
  * @param {string} home
+ * @returns {string | null}
  */
 export function configDir(env, home) {
   const set = env.CLAUDE_CONFIG_DIR || null
-  return set !== null && isAbsolute(set) ? normalize(set) : join(home, '.claude')
+  if (set === null) return join(home, '.claude')
+  return isAbsolute(set) ? normalize(set) : null
 }
 
 export function prefsPath(config) {
@@ -92,7 +95,9 @@ export function parsePrefs(text, home, config = configDir({}, home)) {
   return prefs
 }
 
+/** With `config` null (a configuration directory that cannot be told) no file is read and the inbox is off. */
 export async function readPrefs(fs, home, config = configDir({}, home)) {
+  if (config === null) return parsePrefs(null, home)
   return parsePrefs(await fs.read(prefsPath(config)), home, config)
 }
 

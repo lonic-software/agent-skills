@@ -211,12 +211,14 @@ test('each core module exports exactly the values its .d.mts declares', async ()
   }
 })
 
-test('the configuration directory is an absolute CLAUDE_CONFIG_DIR, else .claude under home', () => {
+test('the configuration directory is CLAUDE_CONFIG_DIR, else .claude under home, and null where it is set and not absolute', () => {
   const rows = [
     [{}, '/h/.claude'],
     [{ CLAUDE_CONFIG_DIR: null }, '/h/.claude'],
     [{ CLAUDE_CONFIG_DIR: '' }, '/h/.claude'],
-    [{ CLAUDE_CONFIG_DIR: 'relative/dir' }, '/h/.claude'],
+    [{ CLAUDE_CONFIG_DIR: 'relative/dir' }, null],
+    [{ CLAUDE_CONFIG_DIR: '~/.claude-work' }, null],
+    [{ CLAUDE_CONFIG_DIR: 'C:\\Users\\u\\.claude-work' }, 'C:\\Users\\u\\.claude-work'],
     [{ CLAUDE_CONFIG_DIR: '/h/.claude-work' }, '/h/.claude-work'],
     [{ CLAUDE_CONFIG_DIR: '/h/.claude-work/' }, '/h/.claude-work'],
     [{ CLAUDE_CONFIG_DIR: '/elsewhere/x/../cfg' }, '/elsewhere/cfg'],

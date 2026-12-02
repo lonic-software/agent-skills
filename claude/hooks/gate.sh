@@ -55,6 +55,7 @@ ask_user() { # cwd → "ask the user first" or its out-of-window form
   gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) && m="$gd/powerup-active" \
     && [ -f "$m" ] && grep -qxE 'powerup-auto|queue-run|queue-fleet|powerup-fleet' "$m" || { printf 'ask the user first'; return; }
   sd=$(sed -n 's/^skills_dir=//p' "$m" | head -n 1); [ -x "$sd/powerup/powerup-mark" ] || sd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+  [ -x "$sd/powerup/powerup-mark" ] || sd="$(dirname "$0")/../skills"
   if (cd "$1" && "$sd/powerup/powerup-mark" in-window >/dev/null 2>&1); then printf 'ask the user first'
   else printf 'ask the user first, and it is outside the run'"'"'s availability window: park the item (queue-run §1d) and take another'; fi
 }
@@ -725,7 +726,7 @@ EOF
   run() { # dir command [VAR=val...]
     local d=$1 c=$2; shift 2
     jq -n --arg c "$c" --arg d "$d" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' \
-      | env PATH="$tmp/bin:$PATH" FLEET_BIN="$tmp/fakefleet" LEDGER_BIN="${LEDGER:-}" HOME="$tmp/home" GH_HEAD=$SHA GH_CHECKS="$GREEN" "$@" bash "$self"
+      | env PATH="$tmp/bin:$PATH" FLEET_BIN="$tmp/fakefleet" LEDGER_BIN="${LEDGER:-}" HOME="$tmp/home" CLAUDE_CONFIG_DIR="$tmp/home/.claude" GH_HEAD=$SHA GH_CHECKS="$GREEN" "$@" bash "$self"
   }
   # A deny is exactly one JSON document: two concatenated ones are not a valid hook answer.
   denies() { local name=$1 want=$2; shift 2; out=$(run "$@"); if [ "$(printf '%s' "$out" | jq -s length 2>/dev/null)" = 1 ] && printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1 && printf '%s' "$out" | grep -q -- "$want"; then echo "ok   $name"; else echo "FAIL $name: ${out:-<allowed>}"; fails=$((fails + 1)); fi; }

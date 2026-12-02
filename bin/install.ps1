@@ -45,6 +45,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 # --- Per-tool config layout -------------------------------------------------
 # Claude Code's configuration directory: CLAUDE_CONFIG_DIR where set, else ~/.claude.
 $cfg = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+$settingsShown = Join-Path $cfg 'settings.json'
 switch ($Tool) {
     'claude' {
         # Nested Join-Path (not 'a\b' literals) so paths are separator-agnostic
@@ -146,7 +147,7 @@ Write-Host ''
 Write-Host "Installed '$Skill' for $Tool."
 if ($hooks -contains 'skills-after-compact.sh') {
     $sacCmd = 'bash ' + ((Join-Path $dstHooks 'skills-after-compact.sh') -replace '\\', '/')
-    Write-Host "Keeps the rules across a compaction once wired in - add to $cfg\settings.json (needs jq and Git Bash):"
+    Write-Host "Keeps the rules across a compaction once wired in - add to $settingsShown (needs jq and Git Bash):"
     Write-Host ''
     Write-Host '  "hooks": { "SessionStart": [ { "matcher": "startup|compact", "hooks": ['
     Write-Host "    { `"type`": `"command`", `"command`": `"$sacCmd`" }"
@@ -155,7 +156,7 @@ if ($hooks -contains 'skills-after-compact.sh') {
 }
 if ($hooks -contains 'gate.sh') {
     $gateCmd = 'bash ' + ((Join-Path $dstHooks 'gate.sh') -replace '\\', '/')
-    Write-Host "Enforces the merge, stash, force-push and author gates once wired in - add to $cfg\settings.json (needs jq and Git Bash):"
+    Write-Host "Enforces the merge, stash, force-push and author gates once wired in - add to $settingsShown (needs jq and Git Bash):"
     Write-Host ''
     Write-Host '  "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": ['
     Write-Host "    { `"type`": `"command`", `"command`": `"$gateCmd`" }"
@@ -175,7 +176,7 @@ if ($Skill -eq 'powerup') {
     Write-Host 'Start a session and run /powerup to switch on full-rigor mode.'
 } elseif ($Skill -eq 'test-filter-hook') {
     $hookCmd = 'bash ' + ((Join-Path $dstHooks 'filter-test-output.sh') -replace '\\', '/')
-    Write-Host "Not active yet: add this to $cfg\settings.json (needs jq and Git Bash):"
+    Write-Host "Not active yet: add this to $settingsShown (needs jq and Git Bash):"
     Write-Host ''
     Write-Host '  "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": ['
     Write-Host "    { `"type`": `"command`", `"command`": `"$hookCmd`" }"
