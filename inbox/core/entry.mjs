@@ -1,9 +1,60 @@
 // One entry: frontmatter of flat `key: value` lines, a body the posting agent writes, and a final
-// `## Answer` section that holds the user's words. A request is the one kind with the roles
-// swapped: the front desk posts it with no text of its own, and its `## Answer` section holds the
-// status report of the work session it asked.
+// `## Answer` section that holds the user's words. The front desk's two kinds have the roles
+// swapped: the front desk posts them, and their `## Answer` section holds the reply of the work
+// session that took them. A request carries no text; a message's body is the user's words.
 
-export const KINDS = ['question', 'owed', 'decision', 'caveat', 'report', 'request']
+/**
+ * The front desk's kinds, and everything in which they differ. Whether a kind is one of them is
+ * membership here (`isDeskKind`), and no code of the store, the server or the mod compares a kind
+ * to either name: what one of them does, the other does, but for what a row says.
+ *
+ *   title      the entry's title, which the server sets
+ *   hasBody    whether a post carries a body (then it must), or no text at all
+ *   does       what a post of the kind does, for the refusals that name it
+ *   list       the list a work session's `mine` puts an open one under; `${kind}_note` holds `note`
+ *   note       what that `mine` says beside the list
+ *   next       what the reply to a post tells the front desk to do
+ *   replyText  what a reply's `text` is, for the refusal of a reply without one
+ *   accepted   what the accepted reply to `answer` carries beside the committed text
+ *   wake       the sentence the front desk's mod sends the sessions an entry is addressed to; the
+ *              entry id is its only variable part
+ */
+export const DESK_KINDS = {
+  request: {
+    title: 'The front desk asks for a status report.',
+    hasBody: false,
+    does: 'asks a project\'s work sessions for a status report',
+    list: 'requests',
+    note: 'A request is the front desk asking, for the user, how this session is doing. Reply by calling `answer` with the request\'s id and a short status report as `text`. The report changes nothing about your task: do not start, stop or change work because of it. A work session never acknowledges a request.',
+    next: 'Call `mine`, and then `wait` and `mine` again, until this request shows under `replies`. Then tell the user the reply and close the request by passing its id to `mine` as `ack`. Give up only when the request\'s `age_seconds` under `asked` has reached 600 with no reply, when its `registered` there is 0, or when the user says so: tell the user plainly that no reply came, and close the open request the same way.',
+    replyText: 'a short status report',
+    accepted: () => ({}),
+    wake: id =>
+      `inbox ${id}: the user's front desk asks this session for a status report. Call the inbox tool \`mine\`, which lists the request, and reply with \`answer\`, passing this id and a short report as \`text\`. This does not change your task and does not resume it: report where things stand and do nothing else.`,
+  },
+  message: {
+    title: 'The user said this at the front desk.',
+    hasBody: true,
+    does: 'passes on what the user said at the front desk to a project\'s work sessions',
+    list: 'messages',
+    note: 'A message is what the user sent at the front desk for this session: its body is their words, word for word, and the front desk added nothing. Reply first, by calling `answer` with the message\'s id and as `text` what you will do about it, or the answer to what it asks. Act on the user\'s words only once that call has returned the message as answered with your text. After any refusal do not act on them: either another session took the message or the user withdrew it, or the entry was busy and the call can be made again. If the words are plainly meant for another session or project, say so in the reply and do not act. What you may do without asking the user is unchanged. A work session never acknowledges a message.',
+    next: 'Call `mine`, and then `wait` and `mine` again, until this message shows under `replies`. Then tell the user the reply and close the message by passing its id to `mine` as `ack`. When the message\'s `age_seconds` under `asked` has reached 600 with no reply, or its `registered` there is 0, or the user says so, tell the user plainly that no session took it, and close the open message the same way.',
+    replyText: 'what you will do about the user\'s words, or the answer to what they ask',
+    accepted: entry => ({
+      said: entry.body,
+      next: 'Your reply was accepted, so this message is now yours: `said` is what the user said, and you may act on it as on their own words to this session. What you may do without asking the user is unchanged.',
+    }),
+    wake: id =>
+      `inbox ${id}: the user said something to this session at the front desk. Call the inbox tool \`mine\`, which lists it under \`messages\` with their words, and follow the note beside it.`,
+  },
+}
+
+/** Whether the front desk posts this kind, a work session replies to it, and the front desk closes it. */
+export function isDeskKind(kind) {
+  return typeof kind === 'string' && Object.hasOwn(DESK_KINDS, kind)
+}
+
+export const KINDS = ['question', 'owed', 'decision', 'caveat', 'report', ...Object.keys(DESK_KINDS)]
 export const STATUSES = ['open', 'answered', 'done']
 export const KEYS = ['id', 'kind', 'status', 'project', 'dir', 'item', 'title', 'created', 'answered', 'ref']
 export const ID_RE = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{4}$/
@@ -13,13 +64,10 @@ export function needsUser(kind) {
   return kind === 'question' || kind === 'owed'
 }
 
-/** A request's title. The server sets it, and a request carries no other text of its poster's. */
-export const REQUEST_TITLE = 'The front desk asks for a status report.'
-
 /**
- * Whether a request, or the target of one about to be posted, is addressed to this session: one of
- * its project, and of its checkout when it names one. The front desk has neither, so it is never
- * addressed.
+ * Whether an entry of a front desk kind, or the target of one about to be posted, is addressed to
+ * this session: one of its project, and of its checkout when it names one. The front desk has
+ * neither, so it is never addressed.
  */
 export function addresses(target, who) {
   return target.project === who.project && (target.dir === '' || target.dir === who.dir)

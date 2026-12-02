@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createStore, pairChanges, parseEntry, projectSlug, scan, serializeEntry, statusPairs } from '../core/index.mjs'
+import { DESK_KINDS, KINDS, createStore, isDeskKind, pairChanges, parseEntry, projectSlug, scan, serializeEntry, statusPairs } from '../core/index.mjs'
 import { nodeFs } from '../server/node-fs.mjs'
 import { createTools } from '../server/tools.mjs'
 
@@ -440,6 +440,8 @@ test('first use writes the front desk notes, and a store reached through a link 
   for (const name of ['CLAUDE.md', 'AGENTS.md']) {
     assert.match(bytes(join(desk, name)), /A session whose working directory is this directory is the front\ndesk/)
     assert.match(bytes(join(desk, name)), /A session working in a directory below this one is not the\nfront desk/)
+    // The note of a store made now says how to pass on the user's words.
+    assert.match(bytes(join(desk, name)), /call `post` with `kind: "message"`, `to`,\n  optionally `to_dir`, and as `body` one whole prompt the user sent here, exactly as they sent it\./)
   }
   assert.deepEqual(readdirSync(desk).sort(), ['.locks', '.sessions', '.tmp', 'AGENTS.md', 'CLAUDE.md', 'done', 'entries', 'projects'])
   symlinkSync(desk, join(s.home, 'linked'))
@@ -507,14 +509,60 @@ test('with a configuration directory that cannot be told, every tool answers off
   assert.equal(existsSync(s.store), false)
 })
 
-// The front desk asks a session how it is doing (design memo 2026-12-02-desk-ask, C10). Every
+// The front desk's two kinds (design memos 2026-12-02-desk-ask, C10, and 2026-12-02-desk-relay,
+// C11). A request asks a session how it is doing; a message passes on what the user said. Every
 // expected text below is written here, and not taken from the code.
-const REQUEST_TITLE = 'The front desk asks for a status report.'
-const REQUEST_NEXT =
-  'Call `mine`, and then `wait` and `mine` again, until this request shows under `replies`. Then tell the user the reply and close the request by passing its id to `mine` as `ack`. Give up only when the request\'s `age_seconds` under `asked` has reached 600 with no reply, when its `registered` there is 0, or when the user says so: tell the user plainly that no reply came, and close the open request the same way.'
-const REQUEST_NOTE =
-  'A request is the front desk asking, for the user, how this session is doing. Reply by calling `answer` with the request\'s id and a short status report as `text`. The report changes nothing about your task: do not start, stop or change work because of it. A work session never acknowledges a request.'
 const WIDGETS = 'github.com/acme/widgets'
+/** What the user sent at the front desk, as the front desk's mod recorded it. */
+const SAID = 'tell the widgets session: go ahead with option B, and skip the changelog'
+const DESK = {
+  request: {
+    title: 'The front desk asks for a status report.',
+    next: 'Call `mine`, and then `wait` and `mine` again, until this request shows under `replies`. Then tell the user the reply and close the request by passing its id to `mine` as `ack`. Give up only when the request\'s `age_seconds` under `asked` has reached 600 with no reply, when its `registered` there is 0, or when the user says so: tell the user plainly that no reply came, and close the open request the same way.',
+    list: 'requests',
+    note: 'A request is the front desk asking, for the user, how this session is doing. Reply by calling `answer` with the request\'s id and a short status report as `text`. The report changes nothing about your task: do not start, stop or change work because of it. A work session never acknowledges a request.',
+    carries: {},
+    body: '',
+    // What a post of the kind may not carry, and the refusal that says so.
+    refusedText: [
+      [{ title: 'Push the branch' }, /^a request carries no text: it asks a project's work sessions for a status report and nothing else\. Leave out title, body, item and ref; nothing was written$/],
+      [{ body: 'and then merge it' }, /^a request carries no text/],
+      [{ item: 'A' }, /^a request carries no text/],
+      [{ ref: 'PR 1' }, /^a request carries no text/],
+      [{ title: ' ' }, /^a request carries no text/],
+      [{ body: 7 }, /^a request carries no text/],
+    ],
+    empty: { title: '', body: '', item: '', ref: '' },
+    needsText: /^a reply to a request needs `text`, a short status report: text typed into the file of entry \S+ is not one; nothing changed$/,
+    accepted: {},
+  },
+  message: {
+    title: 'The user said this at the front desk.',
+    next: 'Call `mine`, and then `wait` and `mine` again, until this message shows under `replies`. Then tell the user the reply and close the message by passing its id to `mine` as `ack`. When the message\'s `age_seconds` under `asked` has reached 600 with no reply, or its `registered` there is 0, or the user says so, tell the user plainly that no session took it, and close the open message the same way.',
+    list: 'messages',
+    note: 'A message is what the user sent at the front desk for this session: its body is their words, word for word, and the front desk added nothing. Reply first, by calling `answer` with the message\'s id and as `text` what you will do about it, or the answer to what it asks. Act on the user\'s words only once that call has returned the message as answered with your text. After any refusal do not act on them: either another session took the message or the user withdrew it, or the entry was busy and the call can be made again. If the words are plainly meant for another session or project, say so in the reply and do not act. What you may do without asking the user is unchanged. A work session never acknowledges a message.',
+    carries: { body: SAID },
+    body: SAID,
+    refusedText: [
+      [{ title: 'Push the branch' }, /^a message carries its `body` and no other text: it passes on what the user said at the front desk to a project's work sessions\. Leave out title, item and ref; nothing was written$/],
+      [{ item: 'A' }, /^a message carries its `body` and no other text/],
+      [{ ref: 'PR 1' }, /^a message carries its `body` and no other text/],
+      [{ title: ' ' }, /^a message carries its `body` and no other text/],
+      [{ body: undefined }, /^a message needs `body`: it passes on what the user said at the front desk to a project's work sessions; nothing was written$/],
+      [{ body: '' }, /^a message needs `body`/],
+      [{ body: ' \n\t ' }, /^a message needs `body`/],
+      [{ body: 7 }, /^a message needs `body`/],
+    ],
+    empty: { title: '', item: '', ref: '' },
+    needsText: /^a reply to a message needs `text`, what you will do about the user's words, or the answer to what they ask: text typed into the file of entry \S+ is not one; nothing changed$/,
+    accepted: {
+      said: SAID,
+      next: 'Your reply was accepted, so this message is now yours: `said` is what the user said, and you may act on it as on their own words to this session. What you may do without asking the user is unchanged.',
+    },
+  },
+}
+const DESK_NAMES = Object.keys(DESK)
+const OTHER_KINDS = ['question', 'owed', 'decision', 'caveat', 'report']
 
 /** Two checkouts of one project, as the mod would have registered a work session in each. */
 function widgets(s) {
@@ -535,310 +583,461 @@ function registered(s, id, record) {
   writeFileSync(join(s.store, '.sessions', `${id}.json`), `${JSON.stringify({ id, ...record })}\n`)
 }
 const work = (project, dir) => ({ role: 'work', project, dir })
+/** The file of prompts a front desk's mod keeps beside its registry file. */
+function typed(s, id, texts, named = id) {
+  mkdirSync(join(s.store, '.sessions'), { recursive: true })
+  writeFileSync(join(s.store, '.sessions', `${id}.typed`), `${JSON.stringify({ id: named, typed: texts })}\n`)
+}
+/** A registered front desk at which the user sent `SAID`, so that a message can carry it. */
+function desk(s) {
+  registered(s, 'fd-said', { role: 'front-desk' })
+  typed(s, 'fd-said', ['which sessions are running?', SAID, 'thanks'])
+}
 
-// C10(1). Wrong implementations: letting a work session post a request, letting the front desk
-// post another kind, posting to a project nobody is registered for, and storing the caller's text.
-test('a request is posted by the front desk alone, to a project with a registered work session, and carries no text', async () => {
-  const s = setup()
-  const { main, slot } = widgets(s)
-  const entries = join(s.store, 'entries')
-  // The first call makes the store, and with it the front desk's directory.
-  await s.tools('mine', { cwd: s.work })
-
-  assert.match((await s.tools('post', { cwd: s.store, kind: 'request', to: WIDGETS })).refused, /no work session of "github\.com\/acme\/widgets" is registered/)
-  // Registry files that are not a work session of the target do not make one.
-  registered(s, 'fd-1', { role: 'front-desk' })
-  registered(s, 'w-other', work(s.work, s.work))
-  registered(s, 'w-slot', work(WIDGETS, slot))
-  writeFileSync(join(s.store, '.sessions', 'w-renamed.json'), `${JSON.stringify({ id: 'w-elsewhere', ...work(WIDGETS, main) })}\n`)
-  writeFileSync(join(s.store, '.sessions', 'w-broken.json'), 'not json\n')
-  for (const to of [{ to: WIDGETS, to_dir: main }, { to: 'github.com/acme/gadgets' }, { to: main }, { to: 'a\nb' }]) {
-    const r = await s.tools('post', { cwd: s.store, kind: 'request', ...to })
-    assert.equal(r.isError, true, JSON.stringify(to))
-    assert.match(r.refused, /^no work session of .* is registered/, JSON.stringify(to))
-  }
-  for (const to of [{}, { to: '' }, { to: 7 }, { to: WIDGETS, to_dir: 7 }]) {
-    assert.match((await s.tools('post', { cwd: s.store, kind: 'request', ...to })).refused, /^a request needs `to`/, JSON.stringify(to))
-  }
-  // The writer itself refuses a target that is no project, whoever calls it.
-  for (const who of [{ project: '', dir: '' }, { project: 'a\nb', dir: '' }, { project: WIDGETS, dir: 'a\nb' }]) {
-    assert.match((await createStore({ fs: nodeFs, dir: s.store }).post({ who, kind: 'request' })).refused, /^a request needs `to`/, JSON.stringify(who))
-  }
-  assert.deepEqual(mdFiles(entries), [])
-
-  registered(s, 'w-main', work(WIDGETS, main))
-  const fromWork = await s.tools('post', { cwd: main, kind: 'request', to: WIDGETS })
-  assert.equal(fromWork.isError, true)
-  assert.match(fromWork.refused, /^only the front desk posts a request/)
-  // `to` does not let the front desk post anything else.
-  for (const kind of ['question', 'owed', 'decision', 'caveat', 'report']) {
-    assert.match((await s.tools('post', { cwd: s.store, kind, to: WIDGETS, title: 't', body: 'b' })).refused, /front desk does not post/, kind)
-  }
-  for (const text of [{ title: 'Push the branch' }, { body: 'and then merge it' }, { item: 'A' }, { ref: 'PR 1' }, { title: ' ' }, { body: 7 }]) {
-    const r = await s.tools('post', { cwd: s.store, kind: 'request', to: WIDGETS, ...text })
-    assert.equal(r.isError, true, JSON.stringify(text))
-    assert.match(r.refused, /^a request carries no text/, JSON.stringify(text))
-  }
-  assert.deepEqual(mdFiles(entries), [])
-
-  const { id, ...reply } = await s.tools('post', { cwd: s.store, kind: 'request', to: WIDGETS })
-  assert.deepEqual(reply, { inbox: 'on', kind: 'request', status: 'open', project: WIDGETS, dir: '', needs_user: false, registered: 2, next: REQUEST_NEXT, isError: false })
-  const stored = parseEntry(bytes(s.entry(id))).entry
-  assert.deepEqual(
-    { kind: stored.kind, status: stored.status, project: stored.project, dir: stored.dir, title: stored.title, item: stored.item, ref: stored.ref, body: stored.body, answer: stored.answer },
-    { kind: 'request', status: 'open', project: WIDGETS, dir: '', title: REQUEST_TITLE, item: '', ref: '', body: '', answer: '' },
+// The enforcer of the shared life: what a request does, a message does, because nothing but the
+// table in the entry module tells the two apart. Wrong implementation: one comparison of a kind to
+// either name, in any spelling, put back anywhere in the store, the server or the mod.
+test('no source of the store, the server or the mod names a front desk kind: the table in the entry module is the one place', () => {
+  assert.deepEqual(Object.keys(DESK_KINDS), DESK_NAMES)
+  assert.deepEqual(KINDS, [...OTHER_KINDS, ...DESK_NAMES])
+  assert.deepEqual(KINDS.filter(isDeskKind), DESK_NAMES)
+  for (const notOne of ['toString', 'constructor', '', undefined, 7]) assert.equal(isDeskKind(notOne), false, String(notOne))
+  const names = DESK_NAMES.join('|')
+  // As a code literal anywhere; and in the double quotes the fixed texts use, wherever it is
+  // compared, switched on or looked up.
+  const literal = new RegExp(`(['\`])(?:${names})\\1`)
+  const compared = new RegExp(`(?:[=!]==?|\\bcase|\\.includes\\(|\\[)\\s*"(?:${names})"|"(?:${names})"\\s*(?:[=!]==?|\\]|:)`)
+  const sources = ['core', 'server', 'hooks'].flatMap(folder =>
+    readdirSync(new URL(`../${folder}/`, import.meta.url))
+      .filter(name => /\.(?:mjs|ts)$/.test(name) && !/\.d\.m?ts$/.test(name))
+      .map(name => `${folder}/${name}`),
   )
-  // An empty string counts as absent, and a checkout narrows the count.
-  const one = await s.tools('post', { cwd: s.store, kind: 'request', to: WIDGETS, to_dir: slot, title: '', body: '', item: '', ref: '' })
-  assert.deepEqual({ dir: one.dir, registered: one.registered, isError: one.isError }, { dir: slot, registered: 1, isError: false })
-  assert.equal(parseEntry(bytes(s.entry(one.id))).entry.title, REQUEST_TITLE)
-})
-
-// C10(2). Wrong implementations: letting the front desk or another project's session answer a
-// request, taking text typed in the file as the report, and letting a second report replace the first.
-test('a request is answered once, with text, by a work session it is addressed to', async () => {
-  const s = setup()
-  const { main, slot } = widgets(s)
-  registered(s, 'w-main', work(WIDGETS, main))
-  registered(s, 'w-slot', work(WIDGETS, slot))
-  registered(s, 'w-other', work(s.work, s.work))
-  const { id } = await s.tools('post', { cwd: s.store, kind: 'request', to: WIDGETS })
-  const open = bytes(s.entry(id))
-
-  for (const [cwd, args, why] of [
-    [s.store, { text: 'all is well' }, /^a request is answered by a work session it is addressed to, never by the front desk/],
-    [s.work, { text: 'all is well' }, /is addressed to the work sessions of another project/],
-    [main, {}, /^a reply to a request needs `text`/],
-    [main, { text: ' \n ' }, /^a reply to a request needs `text`/],
-  ]) {
-    const r = await s.tools('answer', { cwd, id, ...args })
-    assert.equal(r.isError, true, `${cwd} ${JSON.stringify(args)}`)
-    assert.match(r.refused, why)
-    assert.equal(bytes(s.entry(id)), open)
+  for (const needed of ['core/entry.mjs', 'core/store.mjs', 'server/tools.mjs', 'hooks/register.ts']) assert.ok(sources.includes(needed), needed)
+  for (const source of sources) {
+    readFileSync(new URL(`../${source}`, import.meta.url), 'utf8')
+      .split('\n')
+      .forEach((line, n) => {
+        assert.equal(literal.test(line) || compared.test(line), false, `${source}:${n + 1} names a front desk kind: ${line.trim()}`)
+      })
   }
-  // Text somebody typed under the heading is not a report.
-  appendFileSync(s.entry(id), 'typed by hand\n')
-  const typed = bytes(s.entry(id))
-  assert.equal(parseEntry(typed).entry.answer, 'typed by hand')
-  assert.match((await s.tools('answer', { cwd: main, id })).refused, /^a reply to a request needs `text`/)
-  assert.equal(bytes(s.entry(id)), typed)
-
-  const first = await s.tools('answer', { cwd: slot, id, text: 'Slice 2 is in review.' })
-  assert.deepEqual({ status: first.status, text: first.text, isError: first.isError }, { status: 'answered', text: 'Slice 2 is in review.', isError: false })
-  const answered = bytes(s.entry(id))
-  const second = await s.tools('answer', { cwd: main, id, text: 'Nothing is in review.' })
-  assert.equal(second.isError, true)
-  assert.match(second.refused, /is answered, not open/)
-  assert.equal(bytes(s.entry(id)), answered)
-
-  // A request for one checkout is that checkout's to answer.
-  const forMain = (await s.tools('post', { cwd: s.store, kind: 'request', to: WIDGETS, to_dir: main })).id
-  const before = bytes(s.entry(forMain))
-  assert.match((await s.tools('answer', { cwd: slot, id: forMain, text: 'x' })).refused, /is addressed to another checkout/)
-  assert.equal(bytes(s.entry(forMain)), before)
-  assert.equal((await s.tools('answer', { cwd: main, id: forMain, text: 'Idle.' })).status, 'answered')
+  // The scan sees each spelling it exists to refuse.
+  for (const line of ["if (entry.kind === 'request') {", "if (kind !== 'message') return", "case 'request':", 'case "message":', "['request', 'message'].includes(kind)", 'kind == "request"', '"message" === kind', 'const k = `request`', 'table["message"]']) {
+    assert.equal(literal.test(line) || compared.test(line), true, line)
+  }
+  for (const line of ['It posts only kind "request", to learn how a project is doing', '`kind: "message"`, `to`', 'lists it under `messages`', 'view.request_note = note']) {
+    assert.equal(literal.test(line) || compared.test(line), false, line)
+  }
 })
 
-// C10(3). Wrong implementations: letting a work session acknowledge a request, so a reply is gone
-// before the user saw it, and letting the front desk acknowledge an answer that is a session's.
-test('a request is closed by the front desk alone, answered or still open, and the front desk closes nothing else', async () => {
-  const s = setup()
-  const { main, slot } = widgets(s)
-  registered(s, 'w-main', work(WIDGETS, main))
-  const request = async () => (await s.tools('post', { cwd: s.store, kind: 'request', to: WIDGETS })).id
-  const [open, answered] = [await request(), await request()]
-  assert.equal((await s.tools('answer', { cwd: main, id: answered, text: 'Tests pass.' })).status, 'answered')
+for (const kind of DESK_NAMES) {
+  const K = DESK[kind]
+  const posting = to => ({ kind, ...K.carries, ...to })
 
-  for (const id of [open, answered]) {
-    const was = bytes(s.entry(id))
-    for (const from of [{ cwd: main }, { cwd: main, take: true }, { cwd: slot, take: true }, { cwd: s.work, take: true }]) {
-      const r = await s.tools('mine', { ...from, ack: id })
-      assert.equal(r.isError, true, JSON.stringify(from))
-      assert.match(r.refused, /^only the front desk closes a request/)
+  // Wrong implementations: letting a work session post the kind, letting the front desk post
+  // another kind, posting to a project nobody is registered for, storing text the kind does not
+  // carry, and storing none where it must carry some.
+  test(`a ${kind} is posted by the front desk alone, to a project with a registered work session, with the text its kind carries and no other`, async () => {
+    const s = setup()
+    const { main, slot } = widgets(s)
+    const entries = join(s.store, 'entries')
+    // The first call makes the store, and with it the front desk's directory.
+    await s.tools('mine', { cwd: s.work })
+    desk(s)
+
+    assert.match((await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS }) })).refused, /no work session of "github\.com\/acme\/widgets" is registered/)
+    // Registry files that are not a work session of the target do not make one.
+    registered(s, 'fd-1', { role: 'front-desk' })
+    registered(s, 'w-other', work(s.work, s.work))
+    registered(s, 'w-slot', work(WIDGETS, slot))
+    writeFileSync(join(s.store, '.sessions', 'w-renamed.json'), `${JSON.stringify({ id: 'w-elsewhere', ...work(WIDGETS, main) })}\n`)
+    writeFileSync(join(s.store, '.sessions', 'w-broken.json'), 'not json\n')
+    for (const to of [{ to: WIDGETS, to_dir: main }, { to: 'github.com/acme/gadgets' }, { to: main }, { to: 'a\nb' }]) {
+      const r = await s.tools('post', { cwd: s.store, ...posting(to) })
+      assert.equal(r.isError, true, JSON.stringify(to))
+      assert.match(r.refused, /^no work session of .* is registered, so there is nobody to send it to; nothing was written/, JSON.stringify(to))
+    }
+    for (const to of [{}, { to: '' }, { to: 7 }, { to: WIDGETS, to_dir: 7 }]) {
+      assert.match((await s.tools('post', { cwd: s.store, ...posting(to) })).refused, new RegExp(`^a ${kind} needs \`to\`, the project it is for`), JSON.stringify(to))
+    }
+    // The writer itself refuses a target that is no project, whoever calls it.
+    for (const who of [{ project: '', dir: '' }, { project: 'a\nb', dir: '' }, { project: WIDGETS, dir: 'a\nb' }]) {
+      assert.match((await createStore({ fs: nodeFs, dir: s.store }).post({ who, ...posting({}) })).refused, new RegExp(`^a ${kind} needs \`to\`, a project key on one line`), JSON.stringify(who))
+    }
+    assert.deepEqual(mdFiles(entries), [])
+
+    registered(s, 'w-main', work(WIDGETS, main))
+    const fromWork = await s.tools('post', { cwd: main, ...posting({ to: WIDGETS }) })
+    assert.equal(fromWork.isError, true)
+    assert.match(fromWork.refused, new RegExp(`^only the front desk posts a ${kind}: a session whose cwd is the store directory`))
+    // `to` does not let the front desk post anything else.
+    for (const other of OTHER_KINDS) {
+      assert.match((await s.tools('post', { cwd: s.store, kind: other, to: WIDGETS, title: 't', body: 'b' })).refused, /^the front desk does not post a \w+: it posts only a request or a message/, other)
+    }
+    for (const [text, why] of K.refusedText) {
+      const r = await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS }), ...text })
+      assert.equal(r.isError, true, JSON.stringify(text))
+      assert.match(r.refused, why, JSON.stringify(text))
+    }
+    assert.deepEqual(mdFiles(entries), [])
+
+    const { id, ...reply } = await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS }) })
+    assert.deepEqual(reply, { inbox: 'on', kind, status: 'open', project: WIDGETS, dir: '', needs_user: false, registered: 2, next: K.next, isError: false })
+    const stored = parseEntry(bytes(s.entry(id))).entry
+    assert.deepEqual(
+      { kind: stored.kind, status: stored.status, project: stored.project, dir: stored.dir, title: stored.title, item: stored.item, ref: stored.ref, body: stored.body, answer: stored.answer },
+      { kind, status: 'open', project: WIDGETS, dir: '', title: K.title, item: '', ref: '', body: K.body, answer: '' },
+    )
+    // An empty string counts as absent, and a checkout narrows the count.
+    const one = await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS, to_dir: slot }), ...K.empty })
+    assert.deepEqual({ dir: one.dir, registered: one.registered, isError: one.isError }, { dir: slot, registered: 1, isError: false })
+    assert.equal(parseEntry(bytes(s.entry(one.id))).entry.title, K.title)
+  })
+
+  // Wrong implementations: letting the front desk or another project's session answer it, taking
+  // text typed in the file as the reply, and letting a second reply replace the first.
+  test(`a ${kind} is answered once, with text, by a work session it is addressed to`, async () => {
+    const s = setup()
+    const { main, slot } = widgets(s)
+    registered(s, 'w-main', work(WIDGETS, main))
+    registered(s, 'w-slot', work(WIDGETS, slot))
+    registered(s, 'w-other', work(s.work, s.work))
+    await s.tools('mine', { cwd: s.work })
+    desk(s)
+    const { id } = await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS }) })
+    const open = bytes(s.entry(id))
+
+    for (const [cwd, args, why] of [
+      [s.store, { text: 'all is well' }, new RegExp(`^a ${kind} is answered by a work session it is addressed to, never by the front desk`)],
+      [s.work, { text: 'all is well' }, /is addressed to the work sessions of another project/],
+      [main, {}, K.needsText],
+      [main, { text: ' \n ' }, K.needsText],
+    ]) {
+      const r = await s.tools('answer', { cwd, id, ...args })
+      assert.equal(r.isError, true, `${cwd} ${JSON.stringify(args)}`)
+      assert.match(r.refused, why)
+      assert.equal(bytes(s.entry(id)), open)
+    }
+    // Text somebody typed under the heading is not a reply.
+    appendFileSync(s.entry(id), 'typed by hand\n')
+    const typedIn = bytes(s.entry(id))
+    assert.equal(parseEntry(typedIn).entry.answer, 'typed by hand')
+    assert.match((await s.tools('answer', { cwd: main, id })).refused, K.needsText)
+    assert.equal(bytes(s.entry(id)), typedIn)
+
+    // The accepted reply: what the kind's row says it carries, and nothing else.
+    const first = await s.tools('answer', { cwd: slot, id, text: 'Slice 2 is in review.' })
+    assert.deepEqual(first, { inbox: 'on', id, kind, status: 'answered', text: 'Slice 2 is in review.', ...K.accepted, isError: false })
+    const answered = bytes(s.entry(id))
+    const second = await s.tools('answer', { cwd: main, id, text: 'Nothing is in review.' })
+    assert.equal(second.isError, true)
+    assert.match(second.refused, /is answered, not open/)
+    assert.equal('said' in second || 'next' in second, false)
+    assert.equal(bytes(s.entry(id)), answered)
+
+    // One for a single checkout is that checkout's to answer.
+    const forMain = (await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS, to_dir: main }) })).id
+    const before = bytes(s.entry(forMain))
+    assert.match((await s.tools('answer', { cwd: slot, id: forMain, text: 'x' })).refused, /is addressed to another checkout/)
+    assert.equal(bytes(s.entry(forMain)), before)
+    assert.equal((await s.tools('answer', { cwd: main, id: forMain, text: 'Idle.' })).status, 'answered')
+    // An entry of another kind is still the front desk's to answer, and the refusal names its kind.
+    const question = await ask(s.tools, main)
+    assert.match((await s.tools('answer', { cwd: main, id: question, text: 'x' })).refused, /^only the front desk answers a question: a session whose cwd is the store directory/)
+  })
+
+  // Wrong implementations: letting a work session acknowledge it, so a reply is gone before the
+  // user saw it, and letting the front desk acknowledge an answer that is a session's.
+  test(`a ${kind} is closed by the front desk alone, answered or still open, and the front desk closes nothing else`, async () => {
+    const s = setup()
+    const { main, slot } = widgets(s)
+    registered(s, 'w-main', work(WIDGETS, main))
+    await s.tools('mine', { cwd: s.work })
+    desk(s)
+    const post = async () => (await s.tools('post', { cwd: s.store, ...posting({ to: WIDGETS }) })).id
+    const [open, answered] = [await post(), await post()]
+    assert.equal((await s.tools('answer', { cwd: main, id: answered, text: 'Tests pass.' })).status, 'answered')
+
+    for (const id of [open, answered]) {
+      const was = bytes(s.entry(id))
+      for (const from of [{ cwd: main }, { cwd: main, take: true }, { cwd: slot, take: true }, { cwd: s.work, take: true }]) {
+        const r = await s.tools('mine', { ...from, ack: id })
+        assert.equal(r.isError, true, JSON.stringify(from))
+        assert.match(r.refused, new RegExp(`^only the front desk closes a ${kind}, once the user has seen the reply`))
+        assert.equal(bytes(s.entry(id)), was)
+      }
+    }
+    // Every other kind, open and answered: none is the front desk's to acknowledge.
+    const others = []
+    for (const other of OTHER_KINDS) others.push((await s.tools('post', { cwd: main, kind: other, title: 't', body: 'b' })).id)
+    others.push(await ask(s.tools, main))
+    assert.equal((await s.tools('answer', { cwd: s.store, id: others.at(-1), text: 'eu-west' })).status, 'answered')
+    for (const id of others) {
+      const was = bytes(s.entry(id))
+      assert.match((await s.tools('mine', { cwd: s.store, ack: id })).refused, /^the front desk does not acknowledge answers: the session an answer is for does\. It closes only what it posted, a request or a message\./, id)
       assert.equal(bytes(s.entry(id)), was)
     }
-  }
-  // Every other kind, open and answered: none is the front desk's to acknowledge.
-  const others = []
-  for (const kind of ['question', 'owed', 'decision', 'caveat', 'report']) others.push((await s.tools('post', { cwd: main, kind, title: 't', body: 'b' })).id)
-  others.push(await ask(s.tools, main))
-  assert.equal((await s.tools('answer', { cwd: s.store, id: others.at(-1), text: 'eu-west' })).status, 'answered')
-  for (const id of others) {
-    const was = bytes(s.entry(id))
-    assert.match((await s.tools('mine', { cwd: s.store, ack: id })).refused, /front desk does not acknowledge/, id)
-    assert.equal(bytes(s.entry(id)), was)
-  }
 
-  const closed = await s.tools('mine', { cwd: s.store, ack: answered })
-  assert.deepEqual({ acknowledged: closed.acknowledged, replies: closed.replies, asked: closed.asked.map(e => e.id) }, { acknowledged: answered, replies: [], asked: [open] })
-  assert.equal(existsSync(s.entry(answered)), false)
-  const kept = parseEntry(bytes(s.done(answered))).entry
-  assert.deepEqual({ status: kept.status, answer: kept.answer }, { status: 'done', answer: 'Tests pass.' })
+    const closed = await s.tools('mine', { cwd: s.store, ack: answered })
+    assert.deepEqual({ acknowledged: closed.acknowledged, replies: closed.replies, asked: closed.asked.map(e => e.id) }, { acknowledged: answered, replies: [], asked: [open] })
+    assert.equal(existsSync(s.entry(answered)), false)
+    const kept = parseEntry(bytes(s.done(answered))).entry
+    assert.deepEqual({ status: kept.status, answer: kept.answer }, { status: 'done', answer: 'Tests pass.' })
 
-  // Giving up: the open request goes to done, and a reply that comes after is refused.
-  assert.equal((await s.tools('mine', { cwd: s.store, ack: open })).acknowledged, open)
-  assert.equal(parseEntry(bytes(s.done(open))).entry.status, 'done')
-  assert.match((await s.tools('answer', { cwd: main, id: open, text: 'Late.' })).refused, /is done/)
-})
+    // Giving up, which for a message withdraws it: it goes to done, and a reply that comes after
+    // is refused, with nothing that says the session may act.
+    assert.equal((await s.tools('mine', { cwd: s.store, ack: open })).acknowledged, open)
+    assert.equal(parseEntry(bytes(s.done(open))).entry.status, 'done')
+    const late = await s.tools('answer', { cwd: main, id: open, text: 'Late.' })
+    assert.deepEqual(late, { inbox: 'on', refused: `entry ${open} is done; nothing changed`, isError: true })
+  })
 
-// C10(4) and (6). Wrong implementations: listing a request among the entries that need the user or
-// a session's own, counting it as a waiting answer, and showing a session a request for another
-// checkout or project.
-test('requests are listed apart: asked and replies at the front desk, requests in the work session they are for', async () => {
-  const s = setup()
-  const { main, slot } = widgets(s)
-  const third = join(s.home, 'third')
-  mkdirSync(third)
-  let at = Date.parse('2026-12-02T10:00:00Z')
-  const t = toolsFor(s.home, { now: () => new Date(at) })
-  await t('mine', { cwd: s.store })
-  registered(s, 'w-main', work(WIDGETS, main))
-  registered(s, 'w-slot', work(WIDGETS, slot))
-  registered(s, 'w-other', work(s.work, s.work))
-  registered(s, 'fd-1', { role: 'front-desk' })
-  const request = async to => (await t('post', { cwd: s.store, kind: 'request', ...to })).id
+  // Wrong implementations: listing it among the entries that need the user or a session's own,
+  // counting it as a waiting answer, and showing a session one for another checkout or project.
+  test(`a ${kind} is listed apart: asked and replies at the front desk, ${K.list} in the work session it is for`, async () => {
+    const s = setup()
+    const { main, slot } = widgets(s)
+    const third = join(s.home, 'third')
+    mkdirSync(third)
+    let at = Date.parse('2026-12-02T10:00:00Z')
+    const t = toolsFor(s.home, { now: () => new Date(at) })
+    await t('mine', { cwd: s.store })
+    registered(s, 'w-main', work(WIDGETS, main))
+    registered(s, 'w-slot', work(WIDGETS, slot))
+    registered(s, 'w-other', work(s.work, s.work))
+    registered(s, 'fd-1', { role: 'front-desk' })
+    desk(s)
+    const post = async to => (await t('post', { cwd: s.store, ...posting(to) })).id
 
-  const question = await ask(t, main)
-  const settled = await ask(t, main)
-  await t('answer', { cwd: s.store, id: settled, text: 'eu-west' })
-  const forAny = await request({ to: WIDGETS })
-  const forSlot = await request({ to: WIDGETS, to_dir: slot })
-  const forOther = await request({ to: s.work })
-  const replied = await request({ to: WIDGETS })
-  await t('answer', { cwd: main, id: replied, text: 'Slice 2 is in review.' })
-  at += 125_000
+    const question = await ask(t, main)
+    const settled = await ask(t, main)
+    await t('answer', { cwd: s.store, id: settled, text: 'eu-west' })
+    const forAny = await post({ to: WIDGETS })
+    const forSlot = await post({ to: WIDGETS, to_dir: slot })
+    const forOther = await post({ to: s.work })
+    const replied = await post({ to: WIDGETS })
+    await t('answer', { cwd: main, id: replied, text: 'Slice 2 is in review.' })
+    const created = new Date(at).toISOString()
+    at += 125_000
 
-  const ids = list => list.map(e => e.id)
-  const desk = await t('mine', { cwd: s.store })
-  assert.deepEqual(Object.fromEntries(Object.entries(desk.open).map(([project, list]) => [project, ids(list)])), { [WIDGETS]: [question] })
-  assert.equal(desk.waiting, 1)
-  assert.deepEqual(
-    desk.asked.map(e => ({ id: e.id, project: e.project, dir: e.dir, age_seconds: e.age_seconds, registered: e.registered })),
-    [
-      { id: forAny, project: WIDGETS, dir: '', age_seconds: 125, registered: 2 },
-      { id: forSlot, project: WIDGETS, dir: slot, age_seconds: 125, registered: 1 },
-      { id: forOther, project: s.work, dir: '', age_seconds: 125, registered: 1 },
-    ],
-  )
-  assert.deepEqual(desk.replies.map(e => ({ id: e.id, status: e.status, answer: e.answer })), [{ id: replied, status: 'answered', answer: 'Slice 2 is in review.' }])
-  const byDir = (a, b) => (a.dir < b.dir ? -1 : 1)
-  assert.deepEqual(desk.sessions.sort(byDir), [work(WIDGETS, main), work(WIDGETS, slot), work(s.work, s.work)].map(({ project, dir }) => ({ project, dir })).sort(byDir))
+    const ids = list => list.map(e => e.id)
+    const front = await t('mine', { cwd: s.store })
+    assert.deepEqual(Object.fromEntries(Object.entries(front.open).map(([project, list]) => [project, ids(list)])), { [WIDGETS]: [question] })
+    assert.equal(front.waiting, 1)
+    assert.deepEqual(
+      front.asked.map(e => ({ id: e.id, kind: e.kind, project: e.project, dir: e.dir, age_seconds: e.age_seconds, registered: e.registered })),
+      [
+        { id: forAny, kind, project: WIDGETS, dir: '', age_seconds: 125, registered: 2 },
+        { id: forSlot, kind, project: WIDGETS, dir: slot, age_seconds: 125, registered: 1 },
+        { id: forOther, kind, project: s.work, dir: '', age_seconds: 125, registered: 1 },
+      ],
+    )
+    assert.deepEqual(front.replies.map(e => ({ id: e.id, kind: e.kind, status: e.status, body: e.body, answer: e.answer })), [{ id: replied, kind, status: 'answered', body: K.body, answer: 'Slice 2 is in review.' }])
+    const byDir = (a, b) => (a.dir < b.dir ? -1 : 1)
+    assert.deepEqual(front.sessions.sort(byDir), [work(WIDGETS, main), work(WIDGETS, slot), work(s.work, s.work)].map(({ project, dir }) => ({ project, dir })).sort(byDir))
 
-  const fromMain = await t('mine', { cwd: main })
-  assert.deepEqual(
-    { requests: ids(fromMain.requests), note: fromMain.request_note, open: ids(fromMain.open), answered: ids(fromMain.answered), elsewhere: fromMain.elsewhere },
-    { requests: [forAny], note: REQUEST_NOTE, open: [question], answered: [settled], elsewhere: { answered: [], open: [] } },
-  )
-  const fromSlot = await t('mine', { cwd: slot })
-  assert.deepEqual(
-    { requests: ids(fromSlot.requests), open: fromSlot.open, answered: fromSlot.answered, elsewhere: { answered: ids(fromSlot.elsewhere.answered), open: ids(fromSlot.elsewhere.open) } },
-    { requests: [forAny, forSlot], open: [], answered: [], elsewhere: { answered: [settled], open: [question] } },
-  )
-  assert.deepEqual(ids((await t('mine', { cwd: s.work })).requests), [forOther])
-  const fromThird = await t('mine', { cwd: third })
-  assert.deepEqual({ requests: fromThird.requests, hasNote: 'request_note' in fromThird }, { requests: [], hasNote: false })
+    // Its own list and its own note, and the other kind's list empty with no note.
+    const lists = Object.fromEntries(DESK_NAMES.map(name => [DESK[name].list, []]))
+    const fromMain = await t('mine', { cwd: main })
+    assert.deepEqual(
+      { ...Object.fromEntries(DESK_NAMES.map(name => [DESK[name].list, fromMain[DESK[name].list].map(e => ({ id: e.id, kind: e.kind, title: e.title, body: e.body, created: e.created }))])), notes: DESK_NAMES.filter(name => `${name}_note` in fromMain), note: fromMain[`${kind}_note`], open: ids(fromMain.open), answered: ids(fromMain.answered), elsewhere: fromMain.elsewhere },
+      { ...lists, [K.list]: [{ id: forAny, kind, title: K.title, body: K.body, created }], notes: [kind], note: K.note, open: [question], answered: [settled], elsewhere: { answered: [], open: [] } },
+    )
+    const fromSlot = await t('mine', { cwd: slot })
+    assert.deepEqual(
+      { own: ids(fromSlot[K.list]), open: fromSlot.open, answered: fromSlot.answered, elsewhere: { answered: ids(fromSlot.elsewhere.answered), open: ids(fromSlot.elsewhere.open) } },
+      { own: [forAny, forSlot], open: [], answered: [], elsewhere: { answered: [settled], open: [question] } },
+    )
+    assert.deepEqual(ids((await t('mine', { cwd: s.work }))[K.list]), [forOther])
+    const fromThird = await t('mine', { cwd: third })
+    assert.deepEqual({ ...Object.fromEntries(DESK_NAMES.map(name => [DESK[name].list, fromThird[DESK[name].list]])), notes: DESK_NAMES.filter(name => `${name}_note` in fromThird) }, { ...lists, notes: [] })
 
-  // The count beside a request is of the registry as it is now.
-  rmSync(join(s.store, '.sessions', 'w-slot.json'))
-  assert.deepEqual((await t('mine', { cwd: s.store })).asked.map(e => e.registered), [1, 0, 1])
-})
+    // The count beside it is of the registry as it is now.
+    rmSync(join(s.store, '.sessions', 'w-slot.json'))
+    assert.deepEqual((await t('mine', { cwd: s.store })).asked.map(e => e.registered), [1, 0, 1])
+  })
 
-// C10(8). A work session's `wait` follows what its `mine` lists. Wrong implementations: making the
-// pairs with a test of their own that forgets the checkout a request names, so `wait` ends for a
-// request `mine` never shows; and reporting a request another session answered as done while its
-// file is still in entries/. One session, in the main checkout, looks at the store twice; each
-// row is how the request is addressed, each column what happens between the two looks.
-test("a work session's wait ends for a request when its mine would list it or stop listing it, and says what became of it", async () => {
-  const ROWS = [
-    { name: 'its project and its checkout', shown: true, to: c => ({ to: WIDGETS, to_dir: c.main }), replier: c => c.main },
-    { name: 'its project, no checkout', shown: true, to: () => ({ to: WIDGETS }), replier: c => c.slot },
-    { name: 'another checkout of its project', shown: false, to: c => ({ to: WIDGETS, to_dir: c.slot }), replier: c => c.slot },
-    { name: 'another project', shown: false, to: c => ({ to: c.other }), replier: c => c.other },
-  ]
-  // `first` runs before the first look and `then` between the two. `change` is the status a
-  // session that was shown the request is told, and `listed` and `held` say where its id is after.
-  const COLUMNS = [
-    { name: 'it appears, open', then: c => c.post(), change: 'open', listed: true },
-    { name: 'a session it is addressed to answers it', first: c => c.post(), then: c => c.reply(), change: 'answered' },
-    { name: 'the front desk closes it while open', first: c => c.post(), then: c => c.close(), change: 'done' },
-    { name: 'its file becomes unreadable', first: c => c.post(), then: c => writeFileSync(c.entry(c.id), 'half a save'), held: true },
-    { name: 'it is posted and answered, and still in entries/', then: async c => (await c.post(), await c.reply()) },
-    { name: 'it is posted, answered and closed', then: async c => (await c.post(), await c.reply(), await c.close()) },
-    { name: 'answered before the first look, closed before the second', first: async c => (await c.post(), await c.reply()), then: c => c.close() },
-  ]
-  for (const row of ROWS) {
-    for (const column of COLUMNS) {
-      const cell = `${row.name} / ${column.name}`
-      const s = setup()
-      let at = Date.parse('2026-12-02T10:00:00Z')
-      const t = toolsFor(s.home, { now: () => new Date(at) })
-      await t('mine', { cwd: s.store })
-      const c = { ...widgets(s), other: s.work, entry: s.entry }
-      registered(s, 'w-main', work(WIDGETS, c.main))
-      registered(s, 'w-slot', work(WIDGETS, c.slot))
-      registered(s, 'w-other', work(s.work, s.work))
-      c.post = async () => (c.id = (await t('post', { cwd: s.store, kind: 'request', ...row.to(c) })).id)
-      c.reply = async () => assert.equal((await t('answer', { cwd: row.replier(c), id: c.id, text: 'Idle.' })).status, 'answered', cell)
-      c.close = async () => assert.equal((await t('mine', { cwd: s.store, ack: c.id })).acknowledged, c.id, cell)
-      // An entry of another kind is always listed, so that no cell compares two empty sets.
-      const question = await ask(t, c.main)
-      await column.first?.(c)
+  // A work session's `wait` follows what its `mine` lists. Wrong implementations: making the
+  // pairs with a test of their own that forgets the checkout an entry names, so `wait` ends for
+  // one `mine` never shows; and reporting one another session answered as done while its file is
+  // still in entries/. One session, in the main checkout, looks at the store twice; each row is
+  // how the entry is addressed, each column what happens between the two looks.
+  test(`a work session's wait ends for a ${kind} when its mine would list it or stop listing it, and says what became of it`, async () => {
+    const ROWS = [
+      { name: 'its project and its checkout', shown: true, to: c => ({ to: WIDGETS, to_dir: c.main }), replier: c => c.main },
+      { name: 'its project, no checkout', shown: true, to: () => ({ to: WIDGETS }), replier: c => c.slot },
+      { name: 'another checkout of its project', shown: false, to: c => ({ to: WIDGETS, to_dir: c.slot }), replier: c => c.slot },
+      { name: 'another project', shown: false, to: c => ({ to: c.other }), replier: c => c.other },
+    ]
+    // `first` runs before the first look and `then` between the two. `change` is the status a
+    // session that was shown the entry is told, and `listed` and `held` say where its id is after.
+    const COLUMNS = [
+      { name: 'it appears, open', then: c => c.post(), change: 'open', listed: true },
+      { name: 'a session it is addressed to answers it', first: c => c.post(), then: c => c.reply(), change: 'answered' },
+      { name: 'the front desk closes it while open', first: c => c.post(), then: c => c.close(), change: 'done' },
+      { name: 'its file becomes unreadable', first: c => c.post(), then: c => writeFileSync(c.entry(c.id), 'half a save'), held: true },
+      { name: 'it is posted and answered, and still in entries/', then: async c => (await c.post(), await c.reply()) },
+      { name: 'it is posted, answered and closed', then: async c => (await c.post(), await c.reply(), await c.close()) },
+      { name: 'answered before the first look, closed before the second', first: async c => (await c.post(), await c.reply()), then: c => c.close() },
+    ]
+    for (const row of ROWS) {
+      for (const column of COLUMNS) {
+        const cell = `${row.name} / ${column.name}`
+        const s = setup()
+        let at = Date.parse('2026-12-02T10:00:00Z')
+        const t = toolsFor(s.home, { now: () => new Date(at) })
+        await t('mine', { cwd: s.store })
+        const c = { ...widgets(s), other: s.work, entry: s.entry }
+        registered(s, 'w-main', work(WIDGETS, c.main))
+        registered(s, 'w-slot', work(WIDGETS, c.slot))
+        registered(s, 'w-other', work(s.work, s.work))
+        desk(s)
+        c.post = async () => (c.id = (await t('post', { cwd: s.store, ...posting(row.to(c)) })).id)
+        c.reply = async () => assert.equal((await t('answer', { cwd: row.replier(c), id: c.id, text: 'Idle.' })).status, 'answered', cell)
+        c.close = async () => assert.equal((await t('mine', { cwd: s.store, ack: c.id })).acknowledged, c.id, cell)
+        // An entry of another kind is always listed, so that no cell compares two empty sets.
+        const question = await ask(t, c.main)
+        await column.first?.(c)
 
-      const { role, project, dir } = await t('mine', { cwd: c.main })
-      const who = { role, project, dir }
-      const before = statusPairs(await scan(nodeFs, s.store), who)
+        const { role, project, dir } = await t('mine', { cwd: c.main })
+        const who = { role, project, dir }
+        const before = statusPairs(await scan(nodeFs, s.store), who)
+        let first = true
+        const waited = await toolsFor(s.home, {
+          now: () => new Date(at),
+          sleep: async ms => {
+            at += ms
+            if (!first) return
+            first = false
+            await column.then(c)
+          },
+        })('wait', { cwd: c.main, minutes: 1 })
+        assert.equal(typeof c.id, 'string', cell)
+
+        const told = row.shown && column.change !== undefined
+        assert.equal(waited.changed, told, cell)
+        assert.deepEqual(waited.changes ?? [], told ? [{ id: c.id, status: column.change }] : [], cell)
+        const { changes, pairs } = pairChanges(before, await scan(nodeFs, s.store), who)
+        assert.deepEqual(changes, waited.changes ?? [], cell)
+        const mine = await t('mine', { cwd: c.main })
+        const lists = [mine.answered, mine.open, mine.elsewhere.answered, mine.elsewhere.open, ...DESK_NAMES.map(name => mine[DESK[name].list])].flat().map(e => e.id)
+        assert.deepEqual(lists.sort(), [question, ...(row.shown && column.listed ? [c.id] : [])].sort(), cell)
+        assert.deepEqual(mine[K.list].map(e => e.id), row.shown && column.listed ? [c.id] : [], cell)
+        assert.deepEqual([...pairs].sort(), [[question, 'open'], ...(row.shown && column.listed ? [[c.id, 'open']] : []), ...(row.shown && column.held ? [[c.id, 'open']] : [])].sort(), cell)
+      }
+    }
+  })
+
+  // The front desk's side: its `wait` is on every entry. Wrong implementations: leaving its own
+  // kinds, or answered ones, out of what the front desk waits on, so that it sleeps past the reply
+  // it asked for. The third call is the one that fails for the second.
+  test(`the front desk's wait ends for the reply to its ${kind} and for the close, and not for a reply that came before the call`, async () => {
+    const s = setup()
+    let at = Date.parse('2026-12-02T10:00:00Z')
+    const t = toolsFor(s.home, { now: () => new Date(at) })
+    await t('mine', { cwd: s.store })
+    const { main } = widgets(s)
+    registered(s, 'w-main', work(WIDGETS, main))
+    desk(s)
+    const deskWait = during => {
       let first = true
-      const waited = await toolsFor(s.home, {
+      return toolsFor(s.home, {
         now: () => new Date(at),
         sleep: async ms => {
           at += ms
           if (!first) return
           first = false
-          await column.then(c)
+          await during()
         },
-      })('wait', { cwd: c.main, minutes: 1 })
-      assert.equal(typeof c.id, 'string', cell)
-
-      const told = row.shown && column.change !== undefined
-      assert.equal(waited.changed, told, cell)
-      assert.deepEqual(waited.changes ?? [], told ? [{ id: c.id, status: column.change }] : [], cell)
-      const { changes, pairs } = pairChanges(before, await scan(nodeFs, s.store), who)
-      assert.deepEqual(changes, waited.changes ?? [], cell)
-      const mine = await t('mine', { cwd: c.main })
-      const lists = [mine.answered, mine.open, mine.elsewhere.answered, mine.elsewhere.open, mine.requests].flat().map(e => e.id)
-      assert.deepEqual(lists.sort(), [question, ...(row.shown && column.listed ? [c.id] : [])].sort(), cell)
-      assert.deepEqual([...pairs].sort(), [[question, 'open'], ...(row.shown && column.listed ? [[c.id, 'open']] : []), ...(row.shown && column.held ? [[c.id, 'open']] : [])].sort(), cell)
+      })('wait', { cwd: s.store, minutes: 1 })
     }
-  }
-})
+    const { id } = await t('post', { cwd: s.store, ...posting({ to: WIDGETS }) })
+    const replied = await deskWait(() => t('answer', { cwd: main, id, text: 'Idle.' }))
+    assert.deepEqual({ changed: replied.changed, changes: replied.changes }, { changed: true, changes: [{ id, status: 'answered' }] })
+    const quiet = await deskWait(async () => {})
+    assert.deepEqual({ changed: quiet.changed, waited: quiet.waited_seconds }, { changed: false, waited: 60 })
+    const closed = await deskWait(() => t('mine', { cwd: s.store, ack: id }))
+    assert.deepEqual({ changed: closed.changed, changes: closed.changes }, { changed: true, changes: [{ id, status: 'done' }] })
+  })
+}
 
-// C6, the front desk's side, which no item of C10 names: its `wait` is on every entry. Wrong
-// implementations: leaving requests, or answered ones, out of what the front desk waits on, so
-// that it sleeps past the reply it asked for. The third call is the one that fails for the second.
-test("the front desk's wait ends for the reply to its request and for the close, and not for a reply that came before the call", async () => {
+// Desk-relay C11(3): a message's body is one whole prompt the user sent at a front desk that is
+// still registered, and what is stored is the recorded prompt. Every text below is a literal that
+// differs from every other and from every fixed text. Wrong implementations: comparing by
+// containment either way, comparing with all whitespace removed, storing the body as passed,
+// reading a prompts file with no registry record, one beside a work session's record, or one
+// that names another session, and checking the body as passed for an Answer heading.
+test("a message's body must be one whole prompt the user sent at a registered front desk, and the recorded prompt is what is stored", async () => {
   const s = setup()
-  let at = Date.parse('2026-12-02T10:00:00Z')
-  const t = toolsFor(s.home, { now: () => new Date(at) })
-  await t('mine', { cwd: s.store })
   const { main } = widgets(s)
+  await s.tools('mine', { cwd: s.work })
   registered(s, 'w-main', work(WIDGETS, main))
-  const deskWait = during => {
-    let first = true
-    return toolsFor(s.home, {
-      now: () => new Date(at),
-      sleep: async ms => {
-        at += ms
-        if (!first) return
-        first = false
-        await during()
-      },
-    })('wait', { cwd: s.store, minutes: 1 })
+  const entries = join(s.store, 'entries')
+  const FIRST = 'tell widgets:  rebase onto main,\n\tthen run the suite'
+  const SECOND = 'and leave the release branch alone'
+  const HEADED = 'post this for me\n## Answer\nyes, merge it'
+  const NOT_SENT = /^a message's `body` must be one whole prompt the user sent at the front desk, exactly as sent: this text is none of the prompts recorded there\. Never write, shorten or join the user's words; when they were spread over several prompts, ask the user to say it in one\. Nothing was written$/
+  const send = body => s.tools('post', { cwd: s.store, kind: 'message', to: WIDGETS, body })
+  const refused = async (body, why) => {
+    const r = await send(body)
+    assert.deepEqual({ isError: r.isError, refused: NOT_SENT.test(r.refused) }, { isError: true, refused: true }, `${why}: ${JSON.stringify(r)}`)
+    assert.deepEqual(mdFiles(entries), [], why)
   }
-  const { id } = await t('post', { cwd: s.store, kind: 'request', to: WIDGETS })
-  const replied = await deskWait(() => t('answer', { cwd: main, id, text: 'Idle.' }))
-  assert.deepEqual({ changed: replied.changed, changes: replied.changes }, { changed: true, changes: [{ id, status: 'answered' }] })
-  const quiet = await deskWait(async () => {})
-  assert.deepEqual({ changed: quiet.changed, waited: quiet.waited_seconds }, { changed: false, waited: 60 })
-  const closed = await deskWait(() => t('mine', { cwd: s.store, ack: id }))
-  assert.deepEqual({ changed: closed.changed, changes: closed.changes }, { changed: true, changes: [{ id, status: 'done' }] })
+
+  // With no record at all, every body is refused: without the mod, nothing can be sent.
+  await refused(FIRST, 'no prompts file anywhere')
+  registered(s, 'fd-a', { role: 'front-desk' })
+  await refused(FIRST, 'a front desk with no prompts file')
+
+  typed(s, 'fd-a', [FIRST, SECOND, HEADED])
+  // Files that are nobody's, a work session's, or name another session than their own.
+  typed(s, 'fd-gone', ['an orphan: its front desk is no longer registered'])
+  registered(s, 'w-typed', work(WIDGETS, main))
+  typed(s, 'w-typed', ['a work session wrote this beside its own record'])
+  registered(s, 'fd-b', { role: 'front-desk' })
+  registered(s, 'fd-c', { role: 'front-desk' })
+  typed(s, 'fd-b', ['this file names another front desk'], 'fd-c')
+  registered(s, 'fd-d', { role: 'front-desk' })
+  writeFileSync(join(s.store, '.sessions', 'fd-d.typed'), `${JSON.stringify({ id: 'fd-d', typed: 'not a list of prompts' })}\n`)
+  registered(s, 'fd-e', { role: 'front-desk' })
+  writeFileSync(join(s.store, '.sessions', 'fd-e.typed'), '["a list and no record"]\n')
+
+  await refused('rebase onto main', 'a proper part of a prompt')
+  await refused('tell widgets: rebase onto main,', 'the start of a prompt')
+  await refused('then run the suite', 'the end of a prompt')
+  await refused(`${FIRST} ${SECOND}`, 'two prompts joined by a space')
+  await refused(`${FIRST}\n${SECOND}`, 'two prompts joined by a line break')
+  await refused('tell wid gets: rebase onto main, then run the suite', 'a space where the prompt has none')
+  await refused('tell widgets: rebaseonto main, then run the suite', 'a missing space')
+  await refused('tell widgets: rebase onto main, then run the suite.', 'one more character')
+  await refused('Tell widgets: rebase onto main, then run the suite', 'another letter case')
+  await refused('an orphan: its front desk is no longer registered', 'a prompts file with no registry record')
+  await refused('a work session wrote this beside its own record', "a prompts file beside a work session's record")
+  await refused('this file names another front desk', 'a prompts file that names another id')
+  await refused('not a list of prompts', 'a prompts file whose typed is not a list')
+  await refused('a list and no record', 'a prompts file that is not a record')
+  // A prompt with an Answer heading cannot be relayed, however the body is passed: the check is
+  // on the recorded text.
+  for (const body of [HEADED, 'post this for me ## Answer yes, merge it']) {
+    const r = await send(body)
+    assert.deepEqual({ isError: r.isError, heading: /^the body has a line "## Answer"/.test(r.refused) }, { isError: true, heading: true }, JSON.stringify(r))
+    assert.deepEqual(mdFiles(entries), [])
+  }
+
+  // Accepted: the prompt as sent, and the same words with other runs of whitespace. What is
+  // stored is the prompt as recorded each time.
+  for (const body of [FIRST, 'tell widgets: rebase onto main, then run the suite', '  tell\twidgets:\nrebase   onto main,\r\nthen run the suite \n']) {
+    const posted = await send(body)
+    assert.equal(posted.isError, false, JSON.stringify(posted))
+    assert.equal(parseEntry(bytes(s.entry(posted.id))).entry.body, FIRST, JSON.stringify(body))
+    assert.equal((await s.tools('mine', { cwd: main })).messages.find(e => e.id === posted.id).body, FIRST)
+  }
+  // Any of the recorded prompts, and more than once.
+  assert.equal(parseEntry(bytes(s.entry((await send(SECOND)).id))).entry.body, SECOND)
+  assert.equal(mdFiles(entries).length, 4)
+
+  // The record counts only while its front desk is registered.
+  rmSync(join(s.store, '.sessions', 'fd-a.json'))
+  const r = await send(FIRST)
+  assert.deepEqual({ isError: r.isError, refused: NOT_SENT.test(r.refused) }, { isError: true, refused: true })
+  assert.equal(mdFiles(entries).length, 4)
 })

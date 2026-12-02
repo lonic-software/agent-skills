@@ -20,9 +20,10 @@ first in importance and that the panel comes last; the rest of the order is not 
     session for a status report and relay the reply, instead of reading the repository itself.
     Designed and implemented in pull request #32, which also adds the design memo
     `docs/design/2026-12-02-desk-ask.md`.
-  - [ ] **1b. Relaying the user's words.** The front desk passes on what the user says to a
-    session, quoted as theirs. It needs an entry kind of its own that carries text; a status
-    request carries none. Not designed.
+  - [x] **1b. Relaying the user's words.** The front desk passes on what the user says to a
+    session as a `message`, a second kind of its own, whose body must be one whole prompt the user
+    sent at the front desk. Designed in `docs/design/2026-12-02-desk-relay.md` and implemented in
+    the same pull request.
   - [ ] **1c. Speaking up.** When an entry arrives, the front desk tells the user without being
     asked to watch (narrowed on 2026-12-02 to entries that need the user, see below). This was cut
     from slice 2 (design memo `docs/design/2026-12-01-inbox.md`, version 8) because the design did
@@ -69,7 +70,10 @@ first in importance and that the panel comes last; the rest of the order is not 
   always ask. Harmless, since the front desk edits no files, but every user sees it.
 - [ ] **11. Reports posted more than once.** A repeated stop can post a duplicate report, and a
   fleet posts one report per worker.
-- [ ] **12. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+- [ ] **12. A message has an age limit.** A reply to a message older than a bound is refused, so
+  that a message whose front desk went away is not taken by a session that looks much later
+  (deferred from part 1b, design memo `docs/design/2026-12-02-desk-relay.md`, limits).
+- [ ] **13. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
   desk conversation. Last, after everything above.
 
 ## Decided against
