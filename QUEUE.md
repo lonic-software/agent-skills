@@ -1,0 +1,69 @@
+# Queue
+
+What is planned for this repository and not built yet, in the order it is meant to be taken up. An
+item is ticked when its pull request merges. A deferral made during a design or a review is added
+here in the same change, so that "queued" always means a line in this file.
+
+This file is the queue until the inbox store can hold one (item 2). After that, where a project's
+queue lives is a preference of that project.
+
+The order was proposed by the agent on 2026-12-02. The user confirmed that the front desk comes
+first in importance and that the panel comes last; the rest of the order is not confirmed.
+
+## Inbox
+
+- [ ] **1. The front desk as mediator.** The front desk is the one place the user talks to every
+  other session through. Needs a design first. It covers:
+  - managing sessions: starting one in a known project and resuming one that stopped (the store
+    already lists each project's checkouts);
+  - talking to sessions: "how is project X doing" makes the front desk ask that project's session
+    for a status report and relay the reply, instead of reading the repository itself;
+  - speaking up: when an entry arrives, the front desk tells the user without being asked to watch.
+    This was cut from slice 2 (design memo `docs/design/2026-12-01-inbox.md`, version 8) because the
+    design did not say who owns the mod's memory when a session ends, clears, resumes or reloads;
+  - a session that finishes or stops to wait for the user says so, so the store knows its state.
+    Today only a queue run posts a report when it stops; a bare `/powerup` stop posts nothing.
+- [ ] **2. The queue and ideas in the store.** A project's queue can live in the store, chosen per
+  project. An idea is a queue item whose work is "explore this", so both are one thing. The front
+  desk can file one for a project. Touches queue-run's queue lookup and queue-fleet's `fleet` tool,
+  which claims queue rows. This file moves into the store when it ships.
+- [ ] **3. The store can be browsed by project.** An entry's file name carries only a date and four
+  hex characters, and `projects/<slug>.md` lists checkouts but not entries. Also: nothing prunes
+  `done/`. Best designed together with item 2, since both change the store's layout.
+- [ ] **4. An orphaned question (part 3d).** A session that stops between `post` and marking its
+  queue entry leaves a question nothing is tied to. A second park then posts a duplicate, and an
+  answer to the first is never taken up. Fix it in the store, with a test.
+- [ ] **5. Withdrawing a question.** A session can withdraw a question it posted, for example when
+  it later decides the matter itself. Every withdrawn question is named in that session's report.
+- [ ] **6. Owed actions as their own entries (part 3f).** An action only the user can take (a grant
+  for a refused tracker write, a merge or deploy left to them) is posted as an `owed` entry when it
+  arises. Today it appears only inside the final report. Needs item 4's no-duplicates rule. Also
+  here: `answer` should refuse text on a `report`.
+- [ ] **7. What an answer means (part 3e).** Whether a "no" that decides differs from "not now"; a
+  lasting line in the queue for "the user put this off", so a restarted run does not ask again; how
+  an unclear or partial answer is followed up.
+- [ ] **8. Answers nobody collects.** A session checks the inbox when it starts work on an item, so
+  an answer to a session that has ended is acted on. The front desk can retire an answered entry
+  that no session will ever collect.
+- [ ] **9. Reaching the user on their phone.** A new entry that needs the user sends a notification
+  the way queue-run does (`PushNotification`, queue-run "Getting the user's attention").
+- [ ] **10. The default store is outside the configuration directory.** A front desk opened in
+  `<config>/lonic/inbox` gets Claude Code's warning that edits inside the configuration directory
+  always ask. Harmless, since the front desk edits no files, but every user sees it.
+- [ ] **11. Reports posted more than once.** A repeated stop can post a duplicate report, and a
+  fleet posts one report per worker.
+- [ ] **12. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+  desk conversation. Last, after everything above.
+
+## Decided against
+
+- **File-system events for `wait`.** It scans the store on a timer instead (every ten seconds). A
+  watcher is unreliable on a synced folder and would need the scan under it anyway.
+- **Noticing an answer typed by hand.** An answer typed under `## Answer` is committed when the
+  user tells the front desk. Nothing watches the file.
+
+## Not looked at
+
+- Only the inbox work was searched for deferrals. The fleet, the phase-handoff mod and the delivery
+  tools may have their own, recorded nowhere but in session notes.
+- Pull request #16 (the Codex port) is open and has been left alone.
