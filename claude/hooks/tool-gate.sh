@@ -85,7 +85,7 @@ gate_ask() { # cwd marker
   out=$(cd "$1" && "$pm" in-window 2>&1); st=$?
   case "$st" in
     0) exit 0 ;;
-    1|3) deny "outside window: park per queue-run §1d. $out. If the user has told you when they are available, record it first (a fleet: fleet window set \"<rules>\"; a solo run: powerup-mark window \"<rule>\"), then ask. Otherwise bring the item to resumable state, mark its queue entry 'blocked on user — Q: <the question in full>', notify the user once, and take another item." ;;
+    1|3) deny "outside window: park per queue-run §1d. $out. If the user has told you when they are available, record it first (a fleet: fleet window set \"<rules>\"; a solo run: powerup-mark window \"<rule>\"), then ask. Otherwise park the item as queue-run §1d says: its question goes to the inbox when the mine call you make at parking says inbox on and parked: inbox, and into the queue entry in every other case. Notify the user once, and take another item." ;;
     2) deny "AskUserQuestion is refused: $out. Fix the recorded window (a fleet: fleet window set \"<rules>\"; a solo run: powerup-mark window --clear, then powerup-mark window \"<rule>\"), or park per queue-run §1d." ;;
     *) oops "powerup-mark in-window exited $st: $out" ;;
   esac
@@ -164,6 +164,7 @@ self_test() {
   check "setup questions pass before resolved"     allow "" AskUserQuestion '{}'
   (cd "$tmp/r" && "$PM" resolved >/dev/null)
   check "a run with no window denies a question"   deny "outside window: park per queue-run §1d" AskUserQuestion '{}'
+  check "and says when the park goes to the inbox"  deny "parked: inbox" AskUserQuestion '{}'
   (cd "$tmp/r" && "$PM" window "daily 00:00-24:00 Europe/Budapest" >/dev/null)
   check "inside a window a question is allowed"    allow "" AskUserQuestion '{}'
   (cd "$tmp/r" && "$PM" window --clear >/dev/null && "$PM" window "until 2000-01-01 00:00 Europe/Budapest" >/dev/null)

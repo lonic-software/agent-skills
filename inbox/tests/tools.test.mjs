@@ -371,6 +371,7 @@ test('an answer is acknowledged only by who it is for: its checkout, or a take; 
 
   const taken = await s.tools('mine', { cwd: slot, ack: id, take: true })
   assert.equal(taken.acknowledged, id)
+  assert.equal(taken.parked, 'inbox', 'a reply that acknowledges still carries parked')
   assert.deepEqual(taken.elsewhere.answered, [])
   assert.equal(parseEntry(bytes(s.done(id))).entry.status, 'done')
   assert.equal(existsSync(s.entry(id)), false)
@@ -391,6 +392,45 @@ test('an answer is acknowledged only by who it is for: its checkout, or a take; 
   const plain = await ask(s.tools, main)
   await s.tools('answer', { cwd: s.store, id: plain, text: 'either' })
   assert.equal((await s.tools('mine', { cwd: main, ack: plain, item: 'B' })).acknowledged, plain)
+})
+
+// Slice 3, part b. Wrong implementations: reporting the top-level value, reporting a constant, and
+// looking the project's block up by the checkout's directory.
+test("a work session's mine reply says where its project's parked questions go, and no other reply does", async () => {
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...args], { cwd })
+  const rows = [
+    ['no parked line', () => '', 'inbox'],
+    ['a top-level queue', () => 'parked: queue\n', 'queue'],
+    ["the project's block over the top level", () => 'parked: queue\n\ngithub.com/acme/widgets:\n  parked: inbox\n', 'inbox'],
+    [
+      "the project's block, beside blocks for the checkout's directory and for another project",
+      // The other blocks come first, so taking the first block in the file is told apart too.
+      main => `parked: inbox\n\ngithub.com/acme/gadgets:\n  parked: inbox\n\n${main}:\n  parked: inbox\n\ngithub.com/acme/widgets:\n  parked: queue\n`,
+      'queue',
+    ],
+  ]
+  // Every row is run before any is compared, so a wrong source shows each row it gets wrong.
+  const seen = {}
+  for (const [name, prefs] of rows) {
+    const s = setup()
+    const main = join(s.home, 'main')
+    mkdirSync(main)
+    git(main, 'init', '-q')
+    git(main, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+    writeFileSync(join(s.home, '.claude', 'lonic', 'inbox.md'), `inbox: on\n${prefs(main)}`)
+    const mine = await s.tools('mine', { cwd: main })
+    // The project key is the remote, not the directory, so a lookup by either is told apart.
+    assert.deepEqual({ inbox: mine.inbox, project: mine.project, dir: mine.dir }, { inbox: 'on', project: 'github.com/acme/widgets', dir: main }, name)
+    seen[name] = mine.parked
+    const desk = await s.tools('mine', { cwd: s.store })
+    assert.equal(desk.role, 'front-desk', name)
+    assert.equal('parked' in desk, false, `${name}: the front desk's reply`)
+  }
+  assert.deepEqual(seen, Object.fromEntries(rows.map(([name, , parked]) => [name, parked])))
+  const off = setup({ prefs: 'inbox: off\nparked: queue\n' })
+  const reply = await off.tools('mine', { cwd: off.work })
+  assert.equal(reply.inbox, 'off')
+  assert.equal('parked' in reply, false, 'the off reply')
 })
 
 test('first use writes the front desk notes, and a store reached through a link is still the front desk', async () => {

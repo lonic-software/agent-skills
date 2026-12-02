@@ -272,7 +272,7 @@ export function createStore({ fs, dir, now = () => new Date(), randomHex = defau
         if (entry.project !== who.project) return { refused: `entry ${id} belongs to another project (${entry.project}); nothing changed` }
         if (entry.status !== 'answered') return stateRefusal(entry, 'answered')
         if (entry.dir !== who.dir && take !== true) {
-          return { refused: `entry ${id} is answered, and was posted from another checkout (${entry.dir}); nothing changed. Pass take: true only to pick up an answer whose own session is gone` }
+          return { refused: `entry ${id} is answered, and was posted from another checkout (${entry.dir}); nothing changed. Pass take: true to pick up an answer whose own session is gone, or the answer to a queue run's parked question` }
         }
         if (entry.item !== '' && entry.item !== item) {
           return { refused: `entry ${id} is answered, and was posted for item "${entry.item}"; nothing changed. Acknowledge it only if that is the item you are working on, by passing the same item` }

@@ -156,6 +156,10 @@ session (SendMessage, naming the slot) and notify the user.
   until they answer. A background worker's question is seen only in `fleet status`, `claude agents`
   or its attached session, so notify the user (naming the slot) whenever you ask. Outside a
   window there is no asking (the hook denies AskUserQuestion): park, and notify once, as §1d says.
+  An answer found in the inbox (queue-run §2, *Answers from the inbox*) is written back to the
+  queue doc read-apply-retry and then acknowledged, with `take` when the entry was posted from
+  another slot's checkout. It needs no `ask:` claim: the item's own claim already lets one slot
+  start it. A declined answer goes into the exclusions as above.
   The windows are `run.json`'s, in the form `powerup-mark` reads. When the user tells any worker
   when they are available, that worker records it at once with `fleet window set "<rules>"` (or
   `fleet window clear`); it holds for every slot, since it is the same user.
@@ -172,6 +176,7 @@ session (SendMessage, naming the slot) and notify the user.
 
 1. "In progress" lives in claims; queue-doc writes are read-apply-retry.
 2. Claim a parked question (`ask:<item>`) before asking it; record a declined answer as an exclusion.
+   An answer from the inbox is written back read-apply-retry and acknowledged, with no `ask:` claim.
 3. `fleet halt` on infrastructure or auth failure.
 4. A mechanical update needs no new review or local suite.
 5. **Git only in your own tree.** No `git stash`; never check out main (branch from `origin/main`);
