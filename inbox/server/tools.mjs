@@ -87,11 +87,12 @@ const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * @param {{ fs: import('../core/index.mjs').WriteAccess, home: string, now?: () => Date, sleep?: (ms: number) => Promise<void>, randomHex?: () => string, pollMs?: number }} deps
  */
 export function createTools({ fs, home, now = () => new Date(), sleep = defaultSleep, randomHex, pollMs = 2000 }) {
-  // The (project, checkout) pairs this process has already written to their project file. The
-  // file is a record of where the user's projects are, so failing to write it fails no call.
+  // The (store, project, checkout) triples this process has already written to their project
+  // file: the preference file can name another store while the server runs. The file is a record
+  // of where the user's projects are, so failing to write it fails no call.
   const touched = new Set()
-  async function touch(store, who) {
-    const key = `${who.project}\0${who.dir}`
+  async function touch(store, storeDir, who) {
+    const key = `${storeDir}\0${who.project}\0${who.dir}`
     if (touched.has(key)) return
     try {
       if (await store.touchProject(who)) touched.add(key)
@@ -173,7 +174,7 @@ export function createTools({ fs, home, now = () => new Date(), sleep = defaultS
         // The front desk is the store directory itself. A directory below it is a work session.
         const who = at === storeDir ? { role: 'front-desk' } : { role: 'work', ...(await locate(fs, at)) }
         const result = await handlers[name]({ args, who, store, storeDir, prefs, signal })
-        if (who.role === 'work' && !result.isError) await touch(store, who)
+        if (who.role === 'work' && !result.isError) await touch(store, storeDir, who)
         return result
       } catch (err) {
         return reply({ refused: `the inbox failed: ${err?.message ?? err}` }, true)
