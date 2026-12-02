@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createStore, parseEntry, projectSlug, serializeEntry } from '../core/index.mjs'
+import { createStore, pairChanges, parseEntry, projectSlug, scan, serializeEntry, statusPairs } from '../core/index.mjs'
 import { nodeFs } from '../server/node-fs.mjs'
 import { createTools } from '../server/tools.mjs'
 
@@ -738,34 +738,75 @@ test('requests are listed apart: asked and replies at the front desk, requests i
   const fromThird = await t('mine', { cwd: third })
   assert.deepEqual({ requests: fromThird.requests, hasNote: 'request_note' in fromThird }, { requests: [], hasNote: false })
 
-  // `wait` returns for what `mine` shows: not for a request to another checkout, its reply or its
-  // close, and for a request the session is asked by.
-  const waiting = during => {
-    let first = true
-    return toolsFor(s.home, {
-      now: () => new Date(at),
-      sleep: async ms => {
-        at += ms
-        if (first) {
-          first = false
-          await during()
-        }
-      },
-    })
-  }
-  let late
-  const quiet = await waiting(async () => {
-    late = await request({ to: WIDGETS, to_dir: slot })
-    await t('answer', { cwd: slot, id: late, text: 'Idle.' })
-    await t('mine', { cwd: s.store, ack: late })
-    await t('mine', { cwd: s.store, ack: replied })
-  })('wait', { cwd: main, minutes: 1 })
-  assert.deepEqual({ changed: quiet.changed, waited: quiet.waited_seconds }, { changed: false, waited: 60 })
-  const told = await waiting(async () => (late = await request({ to: WIDGETS })))('wait', { cwd: main, minutes: 1 })
-  assert.deepEqual({ changed: told.changed, changes: told.changes }, { changed: true, changes: [{ id: late, status: 'open' }] })
-  await t('mine', { cwd: s.store, ack: late })
-
   // The count beside a request is of the registry as it is now.
   rmSync(join(s.store, '.sessions', 'w-slot.json'))
   assert.deepEqual((await t('mine', { cwd: s.store })).asked.map(e => e.registered), [1, 0, 1])
+})
+
+// C10(8). A work session's `wait` follows what its `mine` lists. Wrong implementations: making the
+// pairs with a test of their own that forgets the checkout a request names, so `wait` ends for a
+// request `mine` never shows; and reporting a request another session answered as done while its
+// file is still in entries/. One session, in the main checkout, looks at the store twice; each
+// row is how the request is addressed, each column what happens between the two looks.
+test("a work session's wait ends for a request when its mine would list it or stop listing it, and says what became of it", async () => {
+  const ROWS = [
+    { name: 'its project and its checkout', shown: true, to: c => ({ to: WIDGETS, to_dir: c.main }), replier: c => c.main },
+    { name: 'its project, no checkout', shown: true, to: () => ({ to: WIDGETS }), replier: c => c.slot },
+    { name: 'another checkout of its project', shown: false, to: c => ({ to: WIDGETS, to_dir: c.slot }), replier: c => c.slot },
+    { name: 'another project', shown: false, to: c => ({ to: c.other }), replier: c => c.other },
+  ]
+  // `first` runs before the first look and `then` between the two. `change` is the status a
+  // session that was shown the request is told, and `listed` and `held` say where its id is after.
+  const COLUMNS = [
+    { name: 'it appears, open', then: c => c.post(), change: 'open', listed: true },
+    { name: 'a session it is addressed to answers it', first: c => c.post(), then: c => c.reply(), change: 'answered' },
+    { name: 'the front desk closes it while open', first: c => c.post(), then: c => c.close(), change: 'done' },
+    { name: 'its file becomes unreadable', first: c => c.post(), then: c => writeFileSync(c.entry(c.id), 'half a save'), held: true },
+    { name: 'it is posted, answered and closed', then: async c => (await c.post(), await c.reply(), await c.close()) },
+    { name: 'answered before the first look, closed before the second', first: async c => (await c.post(), await c.reply()), then: c => c.close() },
+  ]
+  for (const row of ROWS) {
+    for (const column of COLUMNS) {
+      const cell = `${row.name} / ${column.name}`
+      const s = setup()
+      let at = Date.parse('2026-12-02T10:00:00Z')
+      const t = toolsFor(s.home, { now: () => new Date(at) })
+      await t('mine', { cwd: s.store })
+      const c = { ...widgets(s), other: s.work, entry: s.entry }
+      registered(s, 'w-main', work(WIDGETS, c.main))
+      registered(s, 'w-slot', work(WIDGETS, c.slot))
+      registered(s, 'w-other', work(s.work, s.work))
+      c.post = async () => (c.id = (await t('post', { cwd: s.store, kind: 'request', ...row.to(c) })).id)
+      c.reply = async () => assert.equal((await t('answer', { cwd: row.replier(c), id: c.id, text: 'Idle.' })).status, 'answered', cell)
+      c.close = async () => assert.equal((await t('mine', { cwd: s.store, ack: c.id })).acknowledged, c.id, cell)
+      // An entry of another kind is always listed, so that no cell compares two empty sets.
+      const question = await ask(t, c.main)
+      await column.first?.(c)
+
+      const { role, project, dir } = await t('mine', { cwd: c.main })
+      const who = { role, project, dir }
+      const before = statusPairs(await scan(nodeFs, s.store), who)
+      let first = true
+      const waited = await toolsFor(s.home, {
+        now: () => new Date(at),
+        sleep: async ms => {
+          at += ms
+          if (!first) return
+          first = false
+          await column.then(c)
+        },
+      })('wait', { cwd: c.main, minutes: 1 })
+      assert.equal(typeof c.id, 'string', cell)
+
+      const told = row.shown && column.change !== undefined
+      assert.equal(waited.changed, told, cell)
+      assert.deepEqual(waited.changes ?? [], told ? [{ id: c.id, status: column.change }] : [], cell)
+      const { changes, pairs } = pairChanges(before, await scan(nodeFs, s.store), who)
+      assert.deepEqual(changes, waited.changes ?? [], cell)
+      const mine = await t('mine', { cwd: c.main })
+      const lists = [mine.answered, mine.open, mine.elsewhere.answered, mine.elsewhere.open, mine.requests].flat().map(e => e.id)
+      assert.deepEqual(lists.sort(), [question, ...(row.shown && column.listed ? [c.id] : [])].sort(), cell)
+      assert.deepEqual([...pairs].sort(), [[question, 'open'], ...(row.shown && column.listed ? [[c.id, 'open']] : []), ...(row.shown && column.held ? [[c.id, 'open']] : [])].sort(), cell)
+    }
+  }
 })

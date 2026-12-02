@@ -175,6 +175,15 @@ export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {})
 }
 
 /**
+ * Whether a work session is shown an entry: an open request addressed to it, or an entry of any
+ * other kind from its project. `workView` and `statusPairs` both ask here and nowhere else, so
+ * what `wait` compares is what `mine` lists.
+ */
+function shownTo(entry, who) {
+  return entry.kind === 'request' ? entry.status === 'open' && addresses(entry, who) : entry.project === who.project
+}
+
+/**
  * What a work session sees: its own checkout's entries, and apart from them its project's others.
  * Of the requests it sees only the open ones addressed to it, under `requests`, with the note that
  * says what to do with one.
@@ -182,11 +191,11 @@ export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {})
 export function workView(scanned, who) {
   const view = { answered: [], open: [], elsewhere: { answered: [], open: [] }, requests: [] }
   for (const entry of scanned.entries) {
+    if (!shownTo(entry, who)) continue
     if (entry.kind === 'request') {
-      if (entry.status === 'open' && addresses(entry, who)) view.requests.push(present(entry))
+      view.requests.push(present(entry))
       continue
     }
-    if (entry.project !== who.project) continue
     const side = entry.dir === who.dir ? view : view.elsewhere
     side[entry.status === 'answered' ? 'answered' : 'open'].push(present(entry))
   }
@@ -206,36 +215,36 @@ export function waitingCount(scanned, who) {
 }
 
 /**
- * The (id, status) pairs behind what `mine` returns to this caller. `wait` and the mod's scans
- * compare these and nothing else, so no edit of an entry's text is ever a change to them.
+ * The (id, status) pairs `wait` compares from one look at the store to the next: for the front
+ * desk every scanned entry's, for a work session those of the entries its `mine` lists. No edit of
+ * an entry's text is ever a change to them.
  * @returns {Map<string, string>}
  */
 export function statusPairs(scanned, who) {
   const pairs = new Map()
-  for (const entry of scanned.entries) {
-    // A work session waits on what its `mine` shows: of the requests, the open ones addressed to it.
-    const concerns = who.role === 'front-desk' || (entry.kind === 'request' ? entry.status === 'open' && addresses(entry, who) : entry.project === who.project)
-    if (concerns) pairs.set(entry.id, entry.status)
-  }
+  for (const entry of scanned.entries) if (who.role === 'front-desk' || shownTo(entry, who)) pairs.set(entry.id, entry.status)
   return pairs
 }
 
 /**
  * What changed since `before`, and the pairs to compare the next scan with. An id that is new, or
- * has another status, is a change; so is one whose file has left `entries/`, reported as done. An
- * id whose file is still there but cannot be read just now keeps the status it had: a file an
+ * has another status, is a change. So is one that is no longer among the pairs: it is reported
+ * with the status its entry has now when the entry is still in `entries/` (a request a session
+ * has answered is no longer listed for the others it asked), and as done when its file has left.
+ * An id whose file is still there but cannot be read just now keeps the status it had: a file an
  * editor is halfway through saving is not a change.
  * @param {Map<string, string>} before
  */
 export function pairChanges(before, scanned, who) {
   const pairs = statusPairs(scanned, who)
   const held = new Set(scanned.unreadable.map(u => basename(u.path).replace(/\.md$/, '')))
+  const now = new Map(scanned.entries.map(entry => [entry.id, entry.status]))
   const changes = []
   for (const [id, status] of pairs) if (before.get(id) !== status) changes.push({ id, status })
   for (const [id, status] of before) {
     if (pairs.has(id)) continue
     if (held.has(id)) pairs.set(id, status)
-    else changes.push({ id, status: 'done' })
+    else changes.push({ id, status: now.get(id) ?? 'done' })
   }
   return { changes, pairs }
 }
