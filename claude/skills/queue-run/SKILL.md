@@ -246,6 +246,26 @@ The final report covers:
 - **Resume line:** a ready-to-paste `/queue-run …` prompt, with the threshold left as a blank for the
   user to fill in, since it will differ next time.
 
+**The report goes to the inbox too.** When the inbox tools are listed (load them if they are
+deferred), `post` the report as one `report` entry before the stop's notification. The title is the
+stop's one line, the line the notification leads with; `ref` is the queue's locator; pass no
+`item`. The body is the report under an opening note that says three things:
+- This entry only informs. The front desk finishes it with `answer` and no `text` once the user has
+  seen it; a decision passed as `text` on it is filed and read by no session.
+- An item named here with an inbox entry id is answered on that entry, at the front desk, unless
+  the report says the inbox does not list that entry.
+- Anything else here that needs the user's decision, such an unlisted item included, is told to a
+  session, for instance in the prompt that starts the run again.
+
+The reply decides, with no `mine` call first. With no inbox tool, a reply of `inbox: 'off'`, or a
+refusal that cannot be corrected, the report is printed only. A refusal that can be corrected (for
+example a body line that reads as an Answer heading, or a title or `ref` of more than one line) is
+corrected and the post made again. The notification is then the stop's line with a short tail saying the report is at the
+front desk, or that the post was refused, still under 200 characters. The printed report stays the
+turn's final message and comes last; when it was posted, it names the entry's id. Whether the
+notification was sent is known only after the post, so the printed report alone says so, and the
+posted copy leaves it out. A stop carried out twice posts twice.
+
 ## Decision authority
 
 Intent: a run goes unattended, and the user is in the loop only for what matters. This section is

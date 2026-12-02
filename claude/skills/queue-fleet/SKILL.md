@@ -169,7 +169,8 @@ session (SendMessage, naming the slot) and notify the user.
 - **§5, stopping:** a worker stops when the claim line refuses every eligible row, the queue is
   done, or the fleet is halted. A refusal for another slot's claim or area is not a stop: wait for
   a release, as in §2 step 2. **The last worker out writes the summary** (check `fleet status`:
-  no other live owner holds a claim), covering the whole fleet. `fleet end` is the user's command;
+  no other live owner holds a claim), covering the whole fleet. The summary is part of that
+  worker's final report, and each worker posts its own report as queue-run §5 says. `fleet end` is the user's command;
   never run it.
 
 ## Composition rules
