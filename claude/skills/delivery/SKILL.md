@@ -295,6 +295,13 @@ starts — never a batch.
 - **Entanglement check before parallelizing.** Two findings or tasks that touch the same primitive
   must run sequentially, never in parallel — splitting them without checking recreates the exact
   interaction the split was meant to prevent.
+- **A merged worktree is removed.** After the merge, check that the branch is an ancestor of the
+  default branch and its tree is clean, then `git worktree remove` it and delete the branch. Keep it
+  only when the user asks, or when work on it is unmerged. Before starting a slice, list the
+  repository's worktrees and offer to remove any whose branch is already merged. Build output goes
+  where it can be shared or thrown away (for Rust, one `CARGO_TARGET_DIR` outside the worktrees), so
+  a worktree costs its sources, not a build: nine kept worktrees of one Rust project held 37 GB and
+  filled a disk mid-session (2026-12-02).
 - **Diff-size conscience.** A diff too large for a reviewer to hold at once is what turns each fix
   into the next finding — this is how a batch of "closed" findings becomes three more rounds of
   live ones.
