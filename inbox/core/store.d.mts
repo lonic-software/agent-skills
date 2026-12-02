@@ -69,8 +69,21 @@ export function readTyped(text: string | null | undefined, id: string): string[]
  * run of whitespace as one space: the text as recorded, or null when it is none of them.
  */
 export function sentPrompt(fs: ReadAccess, dir: string, body: unknown): Promise<string | null>
-/** The project and checkout of each registered work session. */
-export function workSessions(fs: ReadAccess, dir: string): Promise<({ role: 'work' } & Place)[]>
+/** The id, project and checkout of each registered work session. */
+export function workSessions(fs: ReadAccess, dir: string): Promise<({ role: 'work'; id: string } & Place)[]>
+/** A project the store knows: the key on its file's `key:` line, and the checkouts the file lists, as spelled. */
+export interface KnownProject {
+  key: string
+  checkouts: string[]
+}
+/** One item per file of `projects/` that has a `key:` line. A listed checkout may be gone. */
+export function knownProjects(fs: ReadAccess, dir: string): Promise<KnownProject[]>
+/** What a listed checkout is now: the store's own directory, any other directory, or neither. */
+export function checkoutStanding(fs: ReadAccess, dir: string, checkout: string): Promise<'dir' | 'gone' | 'store'>
+/** The known projects, each with those of its checkouts that are directories now and not the store's own. */
+export function startable(fs: ReadAccess, dir: string): Promise<KnownProject[]>
+/** How many characters of a session's id the front desk is shown. */
+export const SHORT_ID: number
 
 /** An entry as a tool returns it; `answered` and `answer` only when it is answered. */
 export interface Presented {
@@ -97,10 +110,11 @@ export interface FrontDeskView {
   asked: (Presented & { age_seconds: number; registered: number })[]
   /** Answered requests and messages. */
   replies: Presented[]
-  sessions: Place[]
+  /** The registered work sessions, each with the first characters of its id where it is known. */
+  sessions: (Place & { id?: string })[]
   unreadable: Scanned['unreadable']
 }
-export function frontDeskView(scanned: Scanned, about?: { now?: Date; sessions?: Place[] }): FrontDeskView
+export function frontDeskView(scanned: Scanned, about?: { now?: Date; sessions?: (Place & { id?: string })[] }): FrontDeskView
 export interface WorkView {
   answered: Presented[]
   open: Presented[]

@@ -29,11 +29,19 @@ first in importance and that the panel comes last; the rest of the order is not 
     to entries that need the user, see below). The front desk's mod keeps no record of what it
     told: it asks the store each time. Designed in `docs/design/2026-12-02-speak-up.md` and
     implemented in the same pull request.
-  - [ ] **1d. Managing sessions.** Starting a session in a known project and resuming one that
-    stopped (the store already lists each project's checkouts). Not designed.
+  - [x] **1d. Starting a session.** At a front desk the mod declares a tool, `start`, that runs
+    `claude --bg` in a checkout the store lists for a project, after the user confirmed that call
+    in Claude Code's permission dialog. The session starts with no instruction; what the user
+    wants said to it goes as a `message`. Designed in `docs/design/2026-12-02-desk-start.md` and
+    implemented in the same pull request. Resuming was split off, see below.
   - [ ] **1e. A session says where it stopped.** A session that finishes or stops to wait for the
     user says so, so the store knows its state. Today only a queue run posts a report when it
     stops; a bare `/powerup` stop posts nothing. Not designed.
+  - [ ] **1f. Resuming a session that stopped.** Split from 1d on 2026-12-02. Stopping a session
+    belongs here too. Not designed. What the spikes for 1d showed, in Claude Code 2.1.334: a
+    stopped background session stays listed by `claude agents --json --all`; `claude --bg --resume
+    <id>` wakes it under its id; resuming one that still runs starts a copy; an interactive
+    session that ended is in neither list.
 
   Decided by the user on 2026-12-02, and binding on every part:
   - The front desk may ask a session for status without confirming with the user first, and
