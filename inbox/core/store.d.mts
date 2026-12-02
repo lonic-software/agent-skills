@@ -78,7 +78,7 @@ export interface KnownProject {
 }
 /** One item per file of `projects/` that has a `key:` line. A listed checkout may be gone. */
 export function knownProjects(fs: ReadAccess, dir: string): Promise<KnownProject[]>
-/** What a listed checkout is now. `dir` only when both it and the store (`dir`) resolve, to different paths; `unresolved` when either cannot be resolved or `fs` has no `realpath`. */
+/** What a listed checkout is now. The answer is `dir` only when the checkout and the store (the `dir` argument) both resolve, to different paths; `unresolved` when either cannot be resolved or `fs` has no `realpath`. */
 export function checkoutStanding(fs: ReadAccess, dir: string, checkout: string): Promise<'dir' | 'gone' | 'store' | 'unresolved'>
 /** The known projects, each with those of its checkouts whose standing is `dir`; an access without `realpath` offers no checkout. It fails nothing. */
 export function startable(fs: ReadAccess, dir: string): Promise<KnownProject[]>

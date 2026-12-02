@@ -82,9 +82,9 @@ function world(on: On, options: Options) {
     reads: [] as string[],
     /** How many times the store's entries were listed: once per scan that got that far. */
     listings: 0,
-    /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, the next write, or every listing of the entries. */
     /** Every call of this kind waits until the promise settles: a read that does not answer. */
     stalled: undefined as { call: Call; until: Promise<void> } | undefined,
+    /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, the next write, or every listing of the entries. */
     held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void>; register?: Promise<void> },
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
