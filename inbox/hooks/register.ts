@@ -146,13 +146,19 @@ function record($: EngineInterface, text: string): Promise<void> {
   }).catch(() => {})
 }
 
-/** Whether this session is a front desk, by the test `record` makes. Any step that fails answers no. */
-async function isAtFrontDesk($: EngineInterface): Promise<boolean> {
+/**
+ * Whether this session may be a front desk, by the test `record` makes. A step that fails answers
+ * yes: `record` runs later and may succeed, so a session that cannot be told from a front desk
+ * just now is treated as one.
+ */
+async function mayBeFrontDesk($: EngineInterface): Promise<boolean> {
   try {
     const where = await place($, access($))
-    return where !== null && (await sessionDir($)) === where.storeDir
+    if (where === null) return false
+    const dir = await sessionDir($)
+    return dir === undefined || dir === where.storeDir
   } catch {
-    return false
+    return true
   }
 }
 
@@ -214,15 +220,18 @@ async function look($: EngineInterface, isOwn: boolean): Promise<Seen | null> {
  * queued before the end can have run under the next id already (a clear changes the id while a
  * scan is under way), and that file is the next session's. The ending id's file is looked for
  * where this load last wrote one, or else, as after a reload, in the store the preference names.
+ * The prompts kept beside it go too, unless `keepsPrompts`: when only this plugin is unloaded the
+ * session goes on, and a load that comes back finds the file under the same id.
  */
-function unregister($: EngineInterface, id: string) {
+function unregister($: EngineInterface, id: string, keepsPrompts: boolean) {
   return inLine(async () => {
     try {
       const dir = registered !== undefined ? dirname(registered) : (await place($, access($)))?.sessions
       if (dir === undefined) return
       const path = join(dir, registryName(id))
       if (registered === path) registered = undefined
-      await forget($, path)
+      if (keepsPrompts) await $.fs.remove(path)
+      else await forget($, path)
     } catch {
       // already gone
     }
@@ -339,7 +348,7 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     ended = e.sessionId
     if (e.reason === 'unload') ticking?.cancel()
-    await unregister($, e.sessionId)
+    await unregister($, e.sessionId, e.reason === 'unload')
     return next(e)
   })
 
@@ -372,16 +381,19 @@ export const register: Register = on => {
 
   // What the user sends at a front desk is recorded, so that the server can tell their words from
   // the front desk's. A prompt the person does not see as typed, and a slash command's line, are
-  // not their words to a session.
+  // not their words to a session. What is recorded is the text that entered the session, once it
+  // has: a prompt a hook beneath dropped is in no record, and one a hook beneath rewrote is recorded
+  // as the model read it, which is the text the front desk can pass on.
   on('prompt.submit', async ($, e, next) => {
-    if (SENT_BY_USER.includes(e.origin.kind) && e.isMeta !== true && e.command === undefined) void record($, e.text)
-    return next(e)
+    const entered = await next(e)
+    if (entered.drop === undefined && SENT_BY_USER.includes(e.origin.kind) && e.isMeta !== true && e.command === undefined) void record($, entered.text)
+    return entered
   })
 
   // A front desk shows no prompt suggestion. The engine writes its guess from the conversation,
   // which at a front desk holds what sessions of every project posted; taken with Tab and sent,
   // it would be recorded above as the user's words.
-  on('prompt.suggest', async ($, e, next) => ((await isAtFrontDesk($)) ? { isShown: false } : next(e)))
+  on('prompt.suggest', async ($, e, next) => ((await mayBeFrontDesk($)) ? { isShown: false } : next(e)))
 
   for (const tool of TOOLS) {
     on('tool.call', { tool: new RegExp(`^${toolName(tool)}$`) }, async ($, e, next) => {

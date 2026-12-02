@@ -73,7 +73,10 @@ first in importance and that the panel comes last; the rest of the order is not 
 - [ ] **12. A message has an age limit.** A reply to a message older than a bound is refused, so
   that a message whose front desk went away is not taken by a session that looks much later
   (deferred from part 1b, design memo `docs/design/2026-12-02-desk-relay.md`, limits).
-- [ ] **13. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+- [ ] **13. A store's front desk notes follow the version.** `CLAUDE.md` and `AGENTS.md` in the
+  store are written once, where missing, so a store made by an older version never tells its front
+  desk about requests or messages. Found in the live run of part 1b.
+- [ ] **14. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
   desk conversation. Last, after everything above.
 
 ## Decided against

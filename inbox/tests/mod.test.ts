@@ -92,6 +92,8 @@ function world(on: On, options: Options) {
     prompts: [] as string[],
     /** Every suggestion that reached the prompt box. */
     suggested: [] as string[],
+    /** What a hook beneath the mod does with a prompt: left unset, it enters as it arrived. */
+    entering: undefined as undefined | ((text: string) => { text: string } | { drop: string }),
     status: undefined as string | undefined,
     reply: {} as Record<string, unknown>,
     cwds: [] as unknown[],
@@ -207,8 +209,9 @@ function world(on: On, options: Options) {
   })
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', ($, e) => {
-    w.prompts.push(e.text)
-    return { text: e.text }
+    const entered = w.entering?.(e.text) ?? { text: e.text }
+    if ('text' in entered) w.prompts.push(entered.text)
+    return entered
   })
   on('prompt.suggest', ($, e) => {
     w.suggested.push(e.text)
@@ -432,10 +435,10 @@ test('the mod makes no store: nothing is written until the tools have made .sess
 
 // Clause 17, the desk-ask memo's C6 and the desk-relay memo's C11(1). The counts separate the
 // roles, and the front desk's two kinds count on the side that has to act. A front desk here shows
-// 5 (two open entries and three replies: one to a request, two to messages), where counting every
+// 6 (two open entries and four replies: one to a request, three to messages), where counting every
 // open entry gives 9, leaving its own kinds out 2, and counting requests alone 3. A work session
 // in `dir` shows 5 (one answer, one request for it and three messages for it), where its answered
-// entries alone give 1, with the requests 2, and with the replies 8. No count of one kind equals
+// entries alone give 1, with the requests 2, and with the replies 9. No count of one kind equals
 // that of the other, so a count that takes one for the other is told apart.
 function counted(w: World, dir: string) {
   w.makeStore()
@@ -450,7 +453,7 @@ function counted(w: World, dir: string) {
   for (const n of [0, 1, 2]) w.entry(`2026-12-01-17e${n}`, 'message', 'open', n === 0 ? '' : dir, dir)
   w.entry('2026-12-01-17e3', 'message', 'open', '', '/store')
   w.entry('2026-12-01-17e4', 'message', 'open', '/another/checkout', dir)
-  for (const n of [5, 6]) w.entry(`2026-12-01-17e${n}`, 'message', 'answered', dir, dir)
+  for (const n of [5, 6, 7]) w.entry(`2026-12-01-17e${n}`, 'message', 'answered', dir, dir)
 }
 
 test('a session in a directory that was the store is a work session of the store named now', async ($, on) => {
@@ -469,7 +472,7 @@ test('a store path through a link is the front desk', async ($, on) => {
   counted(w, '/nowhere')
   await turn($)
   expect(w.registry('fd-17b')).toEqual(FRONT('fd-17b'))
-  expect(w.status).toBe('inbox 5')
+  expect(w.status).toBe('inbox 6')
 })
 
 test('a session below the store is a work session', async ($, on) => {
@@ -1095,6 +1098,20 @@ test('a front desk keeps the last eight prompts the user sent, in a file that go
   expect(w.prompts.length - before).toBe(keys(NOT_THE_USER).length + 2)
   expect(w.typed('fd-40')).toEqual({ id: 'fd-40', typed: ['first, typed at the terminal', 'second, through Remote Control'] })
 
+  // A prompt that did not enter the session is in no record, and one a hook beneath rewrote is
+  // recorded as it entered.
+  w.entering = () => ({ drop: 'a settings hook blocked it' })
+  await after($.prompt.submit(said('holds a secret, and was blocked')))
+  w.entering = text => ({ text: text.replace('sk-1234', '[masked]') })
+  await after($.prompt.submit(said('second, through Remote Control', 'bridge')))
+  w.entering = undefined
+  expect(w.typed('fd-40')).toEqual({ id: 'fd-40', typed: ['first, typed at the terminal', 'second, through Remote Control', 'second, through Remote Control'] })
+  w.entering = text => ({ text: text.replace('sk-1234', '[masked]') })
+  await after($.prompt.submit(said('the key is sk-1234, tell widgets')))
+  w.entering = undefined
+  expect((w.typed('fd-40') as { typed: string[] }).typed.at(-1)).toBe('the key is [masked], tell widgets')
+  w.file('/store/.sessions/fd-40.typed', `${JSON.stringify({ id: 'fd-40', typed: ['first, typed at the terminal', 'second, through Remote Control'] })}\n`)
+
   // The ninth drops the first, and the text is kept as sent.
   const more = [3, 4, 5, 6, 7, 8, 9].map(n => `prompt ${n},\n  as  sent`)
   for (const text of more) await after($.prompt.submit(said(text)))
@@ -1114,6 +1131,13 @@ test('a front desk keeps the last eight prompts the user sent, in a file that go
   w.file('/store/.sessions/fd-40.typed', `${JSON.stringify({ id: 'fd-other', typed: ['planted under another id'] })}\n`)
   await after($.prompt.submit(said('after the file was replaced')))
   expect(w.typed('fd-40')).toEqual({ id: 'fd-40', typed: ['after the file was replaced'] })
+
+  // When only the plugin is unloaded the session goes on: its registry file goes, as at any end,
+  // and its prompts stay for the load that comes back under the same id.
+  await end($, w, 'unload')
+  expect({ registry: w.registry('fd-40'), typed: w.typed('fd-40') }).toEqual({ registry: undefined, typed: { id: 'fd-40', typed: ['after the file was replaced'] } })
+  await start($, '/store')
+  expect(w.registry('fd-40')).toEqual(FRONT('fd-40'))
 
   // A clear gives the session another id: the old id's file goes with its registry file, and the
   // new id has nothing recorded until the user sends a prompt.
@@ -1169,6 +1193,14 @@ test('a front desk shows no prompt suggestion, the engine’s or a plugin’s', 
   const desk = world(on, { cwd: '/store', id: 'fd-43' })
   desk.makeStore()
   for (const suggestion of SUGGESTIONS) expect(await $.prompt.suggest(suggestion as never)).toEqual({ isShown: false })
+  expect(desk.suggested).toEqual([])
+  // A session that cannot be told from a front desk just now shows none either. (A preference file
+  // that cannot be read is the inbox off, as everywhere in the mod.)
+  for (const call of ['session.cwd', 'session.info', 'env.get', 'fs.stat'] as const) {
+    desk.rejecting = call
+    expect({ call, shown: await $.prompt.suggest(SUGGESTIONS[0] as never) }).toEqual({ call, shown: { isShown: false } })
+    desk.rejecting = undefined
+  }
   expect(desk.suggested).toEqual([])
   // With the inbox off there is no front desk, and nothing is dropped.
   desk.file(PREFS, 'inbox: off\nstore: /store\n')

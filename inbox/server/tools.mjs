@@ -140,7 +140,7 @@ export function createTools({ fs, home, config = configDir({}, home), now = () =
       if (desk.hasBody && typeof body === 'string' && body.trim() !== '') {
         said = await sentPrompt(fs, storeDir, body)
         if (said === null) {
-          return refuse(`a ${kind}'s \`body\` must be one whole prompt the user sent at the front desk, exactly as sent: this text is none of the prompts recorded there. Never write, shorten or join the user's words; when they were spread over several prompts, ask the user to say it in one. Nothing was written`)
+          return refuse(`a ${kind}'s \`body\` must be one whole prompt the user sent at the front desk, exactly as sent: this text is none of the prompts recorded there. Never write, shorten or join the user's words; when they were spread over several prompts, ask the user to say it in one. Nothing was written. A prompt is recorded a moment after it is sent, and a front desk without Claude Code's mod records none: if this body is exact, post it once more, and if that is refused too, tell the user that the front desk has no record of their prompts`)
         }
       }
       const posted = await store.post({ who: to, kind, title, body: said, item, ref })

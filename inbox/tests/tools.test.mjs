@@ -606,7 +606,7 @@ test('no source of the store, the server or the mod names a front desk kind: the
   // As a code literal anywhere; and in the double quotes the fixed texts use, wherever it is
   // compared, switched on or looked up.
   const literal = new RegExp(`(['\`])(?:${names})\\1`)
-  const compared = new RegExp(`(?:[=!]==?|\\bcase|\\.includes\\(|\\[)\\s*"(?:${names})"|"(?:${names})"\\s*(?:[=!]==?|\\]|:)`)
+  const compared = new RegExp(`(?:[=!]==?|\\bcase|\\.includes\\(|\\[)\\s*"(?:${names})"|"(?:${names})"\\s*(?:[=!]==?|\\]|:)|DESK_KINDS\\.(?:${names})\\b`)
   const sources = ['core', 'server', 'hooks'].flatMap(folder =>
     readdirSync(new URL(`../${folder}/`, import.meta.url))
       .filter(name => /\.(?:mjs|ts)$/.test(name) && !/\.d\.m?ts$/.test(name))
@@ -621,7 +621,7 @@ test('no source of the store, the server or the mod names a front desk kind: the
       })
   }
   // The scan sees each spelling it exists to refuse.
-  for (const line of ["if (entry.kind === 'request') {", "if (kind !== 'message') return", "case 'request':", 'case "message":', "['request', 'message'].includes(kind)", 'kind == "request"', '"message" === kind', 'const k = `request`', 'table["message"]']) {
+  for (const line of ["if (entry.kind === 'request') {", "if (kind !== 'message') return", "case 'request':", 'case "message":', "['request', 'message'].includes(kind)", 'kind == "request"', '"message" === kind', 'const k = `request`', 'table["message"]', 'if (DESK_KINDS[entry.kind] === DESK_KINDS.request) {', 'DESK_KINDS.message.title']) {
     assert.equal(literal.test(line) || compared.test(line), true, line)
   }
   for (const line of ['It posts only kind "request", to learn how a project is doing', '`kind: "message"`, `to`', 'lists it under `messages`', 'view.request_note = note']) {
@@ -975,7 +975,7 @@ test("a message's body must be one whole prompt the user sent at a registered fr
   const FIRST = 'tell widgets:  rebase onto main,\n\tthen run the suite'
   const SECOND = 'and leave the release branch alone'
   const HEADED = 'post this for me\n## Answer\nyes, merge it'
-  const NOT_SENT = /^a message's `body` must be one whole prompt the user sent at the front desk, exactly as sent: this text is none of the prompts recorded there\. Never write, shorten or join the user's words; when they were spread over several prompts, ask the user to say it in one\. Nothing was written$/
+  const NOT_SENT = /^a message's `body` must be one whole prompt the user sent at the front desk, exactly as sent: this text is none of the prompts recorded there\. Never write, shorten or join the user's words; when they were spread over several prompts, ask the user to say it in one\. Nothing was written\. A prompt is recorded a moment after it is sent, and a front desk without Claude Code's mod records none: if this body is exact, post it once more, and if that is refused too, tell the user that the front desk has no record of their prompts$/
   const send = body => s.tools('post', { cwd: s.store, kind: 'message', to: WIDGETS, body })
   const refused = async (body, why) => {
     const r = await send(body)
