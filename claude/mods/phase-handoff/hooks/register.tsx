@@ -13,9 +13,34 @@ const pending = atom({ plugin: 'phase-handoff', key: 'pending' } as const, null)
 // "not while the user is talking"): then a handoff the agent calls is held, not
 // counted down, so the session is never cleared under a reply they have not
 // read. A handoff fires prompts with a plugin origin, so a chain's own opening
-// never counts; the opening command the user typed does.
+// never counts; the opening command the user typed does. With the inbox on the
+// reply is posted there instead, so the hold lifts once `lastInbox` shows a
+// call started since that message and answered on.
 const QUIET_MS = 10 * 60_000
 let lastUser: { at: number; text: string } | undefined
+
+// The inbox plugin's tools, by the names a plugin-bundled server gets. Under any
+// other name the mod does not know them and the hold stays as it is.
+const INBOX_TOOL = /^mcp__plugin_inbox_inbox__(post|answer|mine|wait)$/
+
+// The latest-started main-session inbox call that has been answered: when it
+// started, and whether its answer said the inbox is on and did not refuse. Kept
+// by start time, not answer time, so a call already running when the user typed
+// does not count as made since, and one that started earlier cannot restore the
+// record by answering later. No reset: `fire` clears `lastUser`, and any later
+// typed message is newer than every recorded call.
+let lastInbox: { start: number; on: boolean } | undefined
+
+function answeredOn(text: unknown) {
+  try {
+    const reply: unknown = JSON.parse(String(text))
+    return typeof reply === 'object' && reply !== null && (reply as { inbox?: unknown }).inbox === 'on' && !('refused' in reply)
+  } catch {
+    return false
+  }
+}
+
+const postedSince = (at: number) => lastInbox !== undefined && lastInbox.on && lastInbox.start >= at
 
 type Origin = { kind: string } | undefined
 const fromUser = (o: Origin) => o?.kind === 'composer' || o?.kind === 'bridge'
@@ -250,13 +275,16 @@ export const register: Register = on => {
     }
     if (lastUser !== undefined && !isGo(lastUser.text) && !(await unwatched($))) {
       const ago = (await $.clock.now()) - lastUser.at
-      if (ago < QUIET_MS) {
+      if (ago < QUIET_MS && !postedSince(lastUser.at)) {
         await update($, pending, () => ({ ...handoff, held: true }))
         return {
           deny:
-            `Held, not scheduled: the user sent a message ${span(ago)} ago, so they are still talking. ` +
-            'Brief written; waiting for go. Say in one line that the handoff is ready and end your turn. ' +
-            'It starts when they run /handoff now; if they answer "go" instead, call handoff again.',
+            `Held, not scheduled: the user sent a message ${span(ago)} ago, and no inbox call of this session ` +
+            'has succeeded since. Brief written; waiting for go. ' +
+            'If the inbox is on: post the reply they have not read as a `report` (correct and repeat a refused post), ' +
+            'or call `mine` when there is nothing for them to read, then call handoff again in this turn. ' +
+            'If the inbox is off, or a post was refused and cannot be corrected: say in one line that the handoff ' +
+            'is ready and end your turn. It starts when they run /handoff now; if they answer "go" instead, call handoff again.',
         }
       }
     }
@@ -267,6 +295,17 @@ export const register: Register = on => {
         `Handoff scheduled${leaving === undefined ? '' : `, leaving a ${k(leaving)} context`}. When this turn ends the person has ${COUNTDOWN_SECONDS}s to cancel, ` +
         'then the session clears and the prompt starts the next one. End your turn now with a one-line summary; make no further tool calls.',
     }
+  })
+
+  // Pass every inbox call on and return its answer as it came. What the mod
+  // keeps of it must never cost the caller the answer, so nothing here throws.
+  on('tool.call', { tool: INBOX_TOOL }, async ($, e, next) => {
+    const start = e.agentId === undefined ? await $.clock.now().catch(() => undefined) : undefined
+    const ran = await next(e)
+    if (start !== undefined && (lastInbox === undefined || start >= lastInbox.start)) {
+      lastInbox = { start, on: answeredOn(ran?.text) }
+    }
+    return ran
   })
 
   on('tool.call', { tool: CONTEXT_TOOL }, async ($, e) => {
