@@ -49,6 +49,12 @@ const QUOTE_MAX = 2000
 const ASKED_KEEP = 16
 /** How long a session's start waits for the `start` tool to be declared. A clock wait is the hook's own time, so it stays well under a hook's budget. */
 const START_WAIT_MS = 2000
+/**
+ * Why a start is refused where a host program answers the session's permission questions. A start
+ * counts as confirmed only when the user answers Claude Code's own dialog, and the host can answer
+ * in their place, so no call can succeed in such a session: the text says so to the model.
+ */
+const HOST_REFUSAL = "the program hosting this session answers its permission questions, and a start must be confirmed by the user in Claude Code's own dialog, so `start` cannot succeed in this session and is not to be called again here: tell the user to start the session from a front desk in a terminal"
 /** Who raised a call the model made in the session's own loop, as the engine names it. */
 const MODEL = { plugin: 'engine', tier: 'core' } as const
 
@@ -422,14 +428,17 @@ async function startRefusal($: EngineInterface, to: unknown, to_dir: unknown): P
 }
 
 /**
- * Declares `start` where this session is a front desk, and nowhere else: a work session, a session
- * whose directory cannot be had, and one with the inbox off get no tool. It fails nothing: a
- * registration that rejects leaves the session as it was.
+ * Declares `start` where this session is a front desk now, and nowhere else: a work session, a
+ * session whose directory cannot be had, and one with the inbox off get no tool. It keeps no memory
+ * of its own: a session that already lists the tool is not declared it again. It fails nothing: a
+ * list or a registration that rejects, as both do before the session binds, leaves the session as
+ * it was.
  */
 async function offerStart($: EngineInterface) {
   try {
     const where = await place($, access($))
     if (where === null || (await sessionDir($)) !== where.storeDir) return
+    if ((await $.tool.list()).some(tool => tool.name === START_TOOL)) return
     const declared = await $.tool.register({
       name: START,
       description: START_DESCRIPTION,
@@ -449,6 +458,17 @@ async function offerStart($: EngineInterface) {
   } catch {
     // no tool; the session is as it was
   }
+}
+
+/**
+ * `offerStart`, awaited for `START_WAIT_MS` at most: nothing else bounds a read that never settles.
+ * Past the bound the declaration goes on by itself, and the tool is listed from a later prompt, if
+ * the read ever answers. A clock that fails counts as the bound having passed.
+ */
+async function offerStartBriefly($: EngineInterface) {
+  const waited = new AbortController()
+  await Promise.race([offerStart($), $.clock.sleep(START_WAIT_MS, { signal: waited.signal }).catch(() => {})])
+  waited.abort()
 }
 
 /** What a start that failed is told: what came back, quoted, so the user can read what to do. */
@@ -522,15 +542,10 @@ export const register: Register = on => {
     void look($, true)
     // The engine awaits a process's first `session.start` so that a tool declared in it is on the
     // list by the first turn, and a tool can be declared once the session is bound, which it is
-    // when `next` has returned. So the declaration is awaited here, for `START_WAIT_MS` at most:
-    // nothing else bounds a read that never settles, and every session that loads the plugin
-    // passes here before its first prompt. Past the bound the declaration goes on by itself, and
-    // the tool is listed from a later prompt, if the read ever answers. A clock that fails counts
-    // as the bound having passed. The declaration fails nothing.
+    // when `next` has returned. So the declaration is awaited here, briefly: every session that
+    // loads the plugin passes here before its first prompt. The declaration fails nothing.
     const begun = await next(e)
-    const waited = new AbortController()
-    await Promise.race([offerStart($), $.clock.sleep(START_WAIT_MS, { signal: waited.signal }).catch(() => {})])
-    waited.abort()
+    await offerStartBriefly($)
     return begun
   })
 
@@ -558,9 +573,15 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('classic.SessionStart', ($, e, next) => {
+  // A session the desktop app starts ahead of time runs `session.start` in a folder of spares, and
+  // is moved into its own folder later, when the user opens it; this event runs then, in that
+  // folder, before the first turn. So a session moved into the store is offered `start` here,
+  // before the event goes on. It runs again on a /clear, and on a cold start it runs before the
+  // session binds, when the offer finds nothing it may do.
+  on('classic.SessionStart', async ($, e, next) => {
     ended = undefined
     void look($, true)
+    await offerStartBriefly($)
     return next(e)
   })
 
@@ -628,6 +649,8 @@ export const register: Register = on => {
       if (refusal !== null) return refuse(refusal)
       const beneath = await next(e)
       if (beneath.decision !== 'ask' && beneath.decision !== 'allow') return refuse(`the session's permissions refuse this tool${typeof beneath.reason === 'string' && beneath.reason !== '' ? ` (${beneath.reason})` : ''}`)
+      // The desktop app answers its sessions' permission questions itself, and is such a host.
+      if (e.approver === 'host') return refuse(HOST_REFUSAL)
       if (e.approver !== 'person') return refuse('nobody is here to confirm it: a start is confirmed by the user each time, at the front desk')
       asked.set(e.tool_use_id, { to: to as string, to_dir: to_dir as string })
       for (const id of asked.keys()) {

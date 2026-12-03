@@ -38,13 +38,15 @@ first in importance and that the panel comes last; the rest of the order is not 
   Parts 1g–1i make `start` usable, and are taken up before every other open part and item (the
   user, 2026-12-03: these are what is needed to start using the front desk). Part 1e, whose
   implementation had already begun, finishes first. As built, `start` is practically unusable:
-  - [ ] **1g. `start` is offered to a front desk that becomes one after it starts.** The mod
-    declares `start` only in `session.start`, and only when the session's directory is the store
+  - [x] **1g. `start` is offered to a front desk that becomes one after it starts.** The mod
+    declared `start` only in `session.start`, and only when the session's directory was the store
     then. The desktop app starts a session as a pre-warmed spare in `<config>/spares/…` and moves
     it into the store's folder when the user opens it, so a front desk opened from the app never
-    gets the tool, and nothing says so (the other tools work, since they pass `cwd` each call).
-    Found on 2026-12-03, not reproduced yet. Declare it when the session's directory becomes the
-    store, or check again on a later prompt.
+    got the tool. Reproduced on 2026-12-03, with a driver standing in for the app; the mod now
+    also offers it at `classic.SessionStart`, which the move raises in the new folder. The app
+    answers its sessions' permission requests itself, so a start there is refused with its own
+    reason (question 2026-12-03-bfa8 asks whether the app's dialog may confirm one). Designed in
+    `docs/design/2026-12-03-desk-claim.md` and implemented in the same pull request.
   - [ ] **1h. A start says how the session runs.** `start` runs bare `claude --bg` in the
     checkout. It should take, within what the user asked for: the model and effort, and whether to
     run in the checkout or in a new worktree cut from a named branch (for example to continue work
