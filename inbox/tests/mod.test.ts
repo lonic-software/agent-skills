@@ -11,7 +11,7 @@ import type { DeskKind, Kind, Status } from '../core/index.mjs'
 let activity = 0
 
 /** Every call into the engine that the world below answers for the mod. */
-type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every' | 'clock.sleep' | 'clock.now' | 'tool.register' | 'process.run'
+type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every' | 'clock.sleep' | 'clock.now' | 'tool.register' | 'tool.list' | 'process.run'
 
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
@@ -104,6 +104,12 @@ function world(on: On, options: Options) {
     /** What a hook beneath the mod does with a prompt: left unset, it enters as it arrived. */
     entering: undefined as undefined | ((text: string) => { text: string } | { drop: string }),
     status: undefined as string | undefined,
+    /** The session's directory now; it starts as the one the world was made with. */
+    cwd: options.cwd,
+    /** The session is not bound yet, as on a cold start before `session.start`: listing and declaring tools reject. */
+    isUnbound: false,
+    /** How many tools were declared each time `classic.SessionStart` reached the core below the mod. */
+    atClassic: [] as number[],
     /** Every tool the mod declared, as it declared it. */
     tools: [] as { name: string; description: string; inputSchema?: unknown; isDeferred?: unknown }[],
     /** Every program the mod ran: its argument vector and what was passed beside it. */
@@ -226,7 +232,7 @@ function world(on: On, options: Options) {
   on('session.cwd', async () => {
     called('session.cwd')
     await stall('session.cwd')
-    return { value: options.cwd }
+    return { value: w.cwd }
   })
   on('session.info', async () => {
     called('session.info')
@@ -235,7 +241,10 @@ function world(on: On, options: Options) {
   })
   on('session.start', ($, e) => ({ cwd: options.cwd }) as never)
   on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
-  on('classic.SessionStart', () => ({}))
+  on('classic.SessionStart', () => {
+    w.atClassic.push(w.tools.length)
+    return {}
+  })
   on('session.receive', ($, e) => ({ text: e.text }))
   on('session.send', ($, e) => {
     w.sends.push({ to: e.to, text: e.text })
@@ -258,14 +267,23 @@ function world(on: On, options: Options) {
     w.status = e.text
     return { value: undefined }
   })
+  const unbound = (call: Call) => new Error(`${call} is not available in this mode: no session is bound in this process`)
   on('tool.register', async ($, e) => {
     called('tool.register')
     await stall('tool.register')
+    if (w.isUnbound) throw unbound('tool.register')
     if (w.held.register !== undefined) await w.held.register
     w.tools.push(e)
     // The kit takes plain data only, and the engine raises no event for a `dispose()`: so that
     // the mod takes a tool off again when it comes back under another name is not seen here.
     return { value: { tool: 'mcp__inbox__start' } } as never
+  })
+  // The session's tools as the engine names them: here, only those the mod declared.
+  on('tool.list', async () => {
+    called('tool.list')
+    await stall('tool.list')
+    if (w.isUnbound) throw unbound('tool.list')
+    return { value: w.tools.map(({ name, description }) => ({ name: `mcp__inbox__${name}`, description, mcp: true })) } as never
   })
   on('process.run', ($, e) => {
     w.runs.push({ argv: e.argv, init: e.init })
@@ -1058,6 +1076,8 @@ const FAILURES: Record<Call, Outcome> = {
   'clock.now': { ...fine, marked: false },
   // The tool is not declared, and the session starts as it does without it.
   'tool.register': { ...fine, desk: true },
+  // The same: whether the tool is listed cannot be told, so it is not declared.
+  'tool.list': { ...fine, desk: true },
   // The call of `start` is the call's error, and it says that the program could not be run.
   'process.run': { ...fine, desk: true },
 }
@@ -1483,7 +1503,8 @@ test('a start is asked about with an ask of the mod’s own, whatever the verdic
     ['a listed checkout that is gone', { to: PROJECT, to_dir: '/work/gone' }, {}, `"/work/gone" is listed for "${PROJECT}" and is not a directory now`],
     ['the store’s own directory', { to: PROJECT, to_dir: '/store' }, {}, '"/store" is the inbox store itself: a session there would be a second front desk'],
     ['nobody to ask', good, { approver: undefined }, 'nobody is here to confirm it: a start is confirmed by the user each time, at the front desk'],
-    ['a host that answers', good, { approver: 'host' }, 'nobody is here to confirm it: a start is confirmed by the user each time, at the front desk'],
+    // Part 1g, C7: the desktop app is such a host.
+    ['a host that answers', good, { approver: 'host' }, "the program hosting this session answers its permission questions, and a start must be confirmed by the user in Claude Code's own dialog, so `start` cannot succeed in this session and is not to be called again here: tell the user to start the session from a front desk in a terminal"],
   ]
   for (const [row, input, over, why] of rows) {
     expect({ row, ...(await check($, input, { tool_use_id: `row ${row}`, ...over })) }).toEqual({ row, decision: 'deny', reason: refused(why) })
@@ -1710,30 +1731,78 @@ test('the tool is declared at a front desk, with its rules beside it, and a sess
     expect({ rule, has: description.includes(rule) }).toEqual({ rule, has: true })
   }
 
-  // A second start in the same process declares it again. The start waits for the declaration:
+  // A second start in the same process finds the tool on the session's list, and declares nothing.
+  await start($, '/store')
+  expect(w.tools.length).toBe(1)
+  // Where the list does not name it, a start declares it again, and waits for the declaration:
   // the engine awaits a process's first start so that the tool is listed by the first turn.
+  w.tools.splice(0)
   let declare = () => {}
   w.held.register = new Promise<void>(resolve => (declare = resolve))
   const second = $.session.start({ cwd: '/store' } as never)
   expect(await returns(second)).toBe(false)
-  expect(w.tools.length).toBe(1)
+  expect(w.tools.length).toBe(0)
   declare()
   w.held.register = undefined
   await after(second)
-  expect(w.tools.length).toBe(2)
+  expect(w.tools.length).toBe(1)
   // The inbox off, and a session whose directory cannot be had: no tool.
+  w.tools.splice(0)
   w.file(PREFS, 'inbox: off\n')
   await start($, '/store')
   w.file(PREFS, 'inbox: on\nstore: /store\n')
   w.rejecting = 'session.cwd'
   await start($, '/store')
-  expect(w.tools.length).toBe(2)
+  expect(w.tools.length).toBe(0)
+})
+
+// Part 1g (design memo 2026-12-03-desk-claim, C10). The desktop app starts a session ahead of time
+// in a folder of spares and moves it into its own folder when the user opens it, which raises
+// `classic.SessionStart` there. T1: a session moved into the store is declared `start` before that
+// event goes on. Wrong implementations: no offer at that event, an offer after it went on.
+// T3: a /clear raises the event again, and the tool, already listed, is not declared again. Wrong
+// implementation: an offer that does not look at the list, which declares it three times.
+test('a session moved into the store is declared the start tool before its SessionStart goes on, and once', async ($, on) => {
+  const w = world(on, { cwd: '/spares/spare-1', id: 'fd-48' })
+  w.makeStore()
+  w.mkdir('/spares/spare-1')
+  await start($, '/spares/spare-1')
+  expect(w.tools).toEqual([])
+  w.cwd = '/store'
+  await after($.classic.SessionStart({ source: 'startup', session_id: 'fd-48' } as never))
+  expect(w.atClassic).toEqual([1])
+  expect(w.tools.map(tool => tool.name)).toEqual(['start'])
+})
+
+test('a front desk that starts and is cleared is declared the start tool once', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-49' })
+  w.makeStore()
+  await start($, '/store')
+  await after($.classic.SessionStart({ source: 'startup', session_id: 'fd-49' } as never))
+  await clearTo($, w, 'fd-49-b')
+  expect(w.atClassic).toEqual([1, 1])
+  expect(w.tools.length).toBe(1)
+})
+
+// C10 T4. On a cold start `classic.SessionStart` comes first, before the session is bound, and
+// listing and declaring tools reject there. Wrong implementation: a rejection that escapes the
+// offer. The session's start then declares the tool.
+test('on a cold start the SessionStart before the session binds fails nothing, and the start then declares the tool', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-50' })
+  w.makeStore()
+  w.isUnbound = true
+  expect(await after($.classic.SessionStart({ source: 'startup', session_id: 'fd-50' } as never))).toEqual({})
+  expect(w.atClassic).toEqual([0])
+  expect(w.tools).toEqual([])
+  w.isUnbound = false
+  await start($, '/store')
+  expect(w.tools.map(tool => tool.name)).toEqual(['start'])
 })
 
 // C13(k). The wait for the declaration is bounded by the clock. Each row holds one kind of call
 // the declaration makes; the bound is one race around all of it, so the rows are samples of where
 // it can stall. Wrong implementations: a wait with no bound, a bound that cancels the declaration.
-for (const call of ['session.info', 'env.get', 'fs.read', 'fs.stat', 'session.cwd', 'tool.register'] as const) {
+for (const call of ['session.info', 'env.get', 'fs.read', 'fs.stat', 'session.cwd', 'tool.list', 'tool.register'] as const) {
   test(`with ${call} not answering, a front desk's start returns when two seconds have passed, and the tool is declared once the call answers`, async ($, on) => {
     const w = world(on, { cwd: '/store', id: 'fd-47' })
     w.makeStore()
@@ -1752,17 +1821,51 @@ for (const call of ['session.info', 'env.get', 'fs.read', 'fs.stat', 'session.cw
   })
 }
 
+// C10: the same bound where a session moved into the store is offered the tool, sampled by one row.
+test('with session.cwd not answering, a SessionStart goes on when two seconds have passed, and the tool is declared once the call answers', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-51' })
+  w.makeStore()
+  w.isUnbound = true
+  await after($.classic.SessionStart({ source: 'startup', session_id: 'fd-51' } as never))
+  w.isUnbound = false
+  const held = gate()
+  w.stalled = { call: 'session.cwd', until: held.closed }
+  const going = $.classic.SessionStart({ source: 'clear', session_id: 'fd-51' } as never)
+  expect(await returns(going)).toBe(false)
+  await w.clock.advance(1999)
+  expect(await returns(going)).toBe(false)
+  await w.clock.advance(1)
+  expect(await going).toEqual({})
+  expect(w.atClassic).toEqual([0, 0])
+  held.open()
+  await settled()
+  expect(w.tools.map(tool => tool.name)).toEqual(['start'])
+})
+
 test('a work session is declared no start tool, is refused one, and launches nothing', async ($, on) => {
   const w = world(on, { cwd: REPO, id: 'work-44' })
   known(w)
   await start($, REPO)
+  // C10 T5: nor at its SessionStart.
+  await after($.classic.SessionStart({ source: 'startup', session_id: 'work-44' } as never))
+  expect(w.atClassic).toEqual([0])
   expect(w.tools).toEqual([])
   expect(await check($, { to: PROJECT, to_dir: SLOT })).toEqual({ decision: 'deny', reason: refused('only the front desk starts a session: a session whose directory is the inbox store /store') })
   expect(await run($, 'call-1')).toEqual({ deny: NOT_ASKED })
   expect(w.runs).toEqual([])
 })
 
-// The two rows of the failure table that only a front desk's `start` reaches (C10(g)).
+// The rows of the failure table that only a front desk's `start` reaches (C10(g); tool.list, 1g).
+test('with tool.list failing a front desk starts as it does without the tool', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-46' })
+  known(w)
+  w.rejecting = 'tool.list'
+  await start($, '/store')
+  expect(w.failed).toBe(1)
+  expect(w.tools).toEqual([])
+  expect(w.registry('fd-46')).toEqual(FRONT('fd-46'))
+})
+
 test('with tool.register failing a front desk starts as it does without the tool, and with process.run failing a start is the call’s error', async ($, on) => {
   const w = world(on, { cwd: '/store', id: 'fd-45' })
   known(w)

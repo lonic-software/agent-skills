@@ -3,7 +3,7 @@
 
 import { DESK_KINDS, KINDS, addresses, configDir, createStore, ensureStore, frontDeskView, isAbsolute, isDeskKind, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, sentPrompt, sessionStates, startable, statusPairs, workSessions, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.9.0' }
+export const SERVER = { name: 'inbox', version: '0.10.0' }
 
 /**
  * How the front desk reads a session's `state`, given with `mine` whenever a listed session has
