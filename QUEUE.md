@@ -42,7 +42,7 @@ first in importance and that the panel comes last; the rest of the order is not 
     declared `start` only in `session.start`, and only when the session's directory was the store
     then. The desktop app starts a session as a pre-warmed spare in `<config>/spares/…` and moves
     it into the store's folder when the user opens it, so a front desk opened from the app never
-    got the tool. Reproduced on 2026-12-03; the mod now also offers it at `classic.SessionStart`,
+    got the tool. Reproduced on 2026-12-03, with a driver standing in for the app; the mod now also offers it at `classic.SessionStart`,
     which the move raises in the new folder. The app answers its sessions' permission requests
     itself, so a start there is refused with its own reason (question 2026-12-03-bfa8 asks whether
     the app's dialog may confirm one). Designed in `docs/design/2026-12-03-desk-claim.md` and
