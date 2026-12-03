@@ -232,11 +232,12 @@ What a start does not do:
 
 What a state does not say:
 
-- **It is as fresh as its last write.** The front desk sees it when it calls `mine`, and does not speak up by itself when a session starts to wait: it speaks up only for entries that need you, and a waiting session is not one. Whether it should is an open question in `QUEUE.md`.
+- **It is as fresh as its last write.** The front desk sees it when it calls `mine`, and does not yet speak up by itself when a session starts to wait: it speaks up only for entries that need you, and a waiting session is not one. Telling you of a session that waits on you is a later part (`QUEUE.md`, 1h).
 - **`idle` means the turn ended, not that the work is done**, and not how it ended: a turn you ended by declining a permission dialog, and the turn of a session stopped from outside, end like one the agent finished. What the session did is asked with a request.
 - **`busy` covers a background agent** still running in the session, by Claude Code's definition.
 - **A session that died without ending keeps the state it had**, with its registry file, until another session's message to it fails and removes both; that may never happen. A session that ended is not listed.
 - **A live session can start its state anew.** When a message to a session is not delivered, the sender removes that session's files, its state among them; the session registers again at its next look, and its `for_seconds` restarts. Whether a session waiting at a permission dialog refuses a message is not known yet.
+- **A state write that never returns holds the line.** It runs after the registry write in the mod's one line of store writes, so it holds back the writes behind it, the end's among them, as a registry write that never returns does today.
 - **Versions and clients.** A session whose mod is older than 0.9.0, or that runs in a client without the mod, has no state and is listed as before. A front desk keeps no state file.
 - **Not observed, and resting on Claude Code 2.1.334's type declarations alone:** the other things a session can wait on (`dialog open`, `goal proposal`, `sandbox request`, `worker request`), a plugin reload while the session is busy, a resumed session, Windows, and what the state means where one process holds several conversations.
 

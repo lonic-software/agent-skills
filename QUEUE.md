@@ -48,19 +48,19 @@ first in importance and that the panel comes last; the rest of the order is not 
     Stopping a session ends its turn with an empty text (seen in the 1e spike).
   - [ ] **1g. The end of a session's last turn.** Split from 1e on 2026-12-02: the store would keep
     why a session's last turn ended and a bounded part of its final text, so the front desk can
-    say where a session stopped without asking it. Not designed, and waits for the user's answer to
-    whether the store may hold sessions' text at all. Four questions go with it: the turn that
+    say where a session stopped without asking it. Not designed. The user decided on 2026-12-03:
+    not now, but keep the part. Four questions go with it: the turn that
     answers a front desk's request is the session's own, so the kept text would often be that
     reply; a turn ended by a declined dialog or by stopping the session has an empty text; the kept
     text would put every project's session words in one folder and in the front desk's context,
-    while `answer` compares nothing with what the user sent (item 7); and whether the store may
-    hold that text is the user's decision (design memo `docs/design/2026-12-02-session-state.md`,
-    C12(1)).
+    while `answer` compares nothing with what the user sent (item 7); and how much of that text
+    the store may hold (design memo `docs/design/2026-12-02-session-state.md`, C12(1)).
   - [ ] **1h. Speaking up when a session starts to wait.** Since 1e the front desk can see that a
-    session waits at a permission dialog or a question, but only when it calls `mine`. Whether it
-    should tell the user by itself as soon as a session starts to wait needs the user's decision:
-    the decision below has it speak up only for entries that need the user, and a waiting session
-    is not an entry (design memo `docs/design/2026-12-02-session-state.md`, C9).
+    session waits at a permission dialog or a question, but only when it calls `mine`. The user
+    decided on 2026-12-03 that a session hanging on something that cannot be resolved without them
+    should be told to them, which widens the decision below beyond entries. Not designed; which
+    kinds of waiting count, and when the front desk speaks, are for its design (design memo
+    `docs/design/2026-12-02-session-state.md`, C9).
 
   Decided by the user on 2026-12-02, and binding on every part:
   - The front desk may ask a session for status without confirming with the user first, and
@@ -68,6 +68,11 @@ first in importance and that the panel comes last; the rest of the order is not 
   - Starting or resuming a session is confirmed with the user each time.
   - The front desk speaks up by itself only for entries that need the user (a question or an owed
     action).
+
+  Decided by the user on 2026-12-03 (question 2026-12-02-7ee6):
+  - The front desk also tells the user when a session hangs on something that cannot be resolved
+    without them (part 1h, not built yet).
+  - The end of a session's last turn is not kept now, and its part stays in the queue (1g).
 - [ ] **2. The queue and ideas in the store.** A project's queue can live in the store, chosen per
   project. An idea is a queue item whose work is "explore this", so both are one thing. The front
   desk can file one for a project. Touches queue-run's queue lookup and queue-fleet's `fleet` tool,
