@@ -54,6 +54,10 @@ Every engine behaviour the decisions rest on was run this session, on 2.1.335, i
 
 *cites: C12*
 
+## 6. Decided after the merge
+
+The user answered question 2026-12-03-bfa8 on 2026-12-03 with yes: "for accepting dialogs. it makes using front desk in the desktop app easier with little risk". This replaces the refusal of Decision 2 and C7, and part 1d's rule that only a person confirms a start (its memo, C9(3)). A start is now asked about when the approver is the person or the host: the ask goes to the host, which in the desktop app shows the user its own dialog, and only a yes from it launches. An absent approver is still refused with today's text, and every other check stays where it is. The cost is the one the question named: the mod cannot tell a host that shows the user a dialog from one that answers by itself, so a program that hosts a session in the store folder can confirm a start with no person asked. A start is still limited to checkouts the inbox lists and still runs bare `claude --bg`. Built in a follow-up pull request after this memo's own (inbox 0.10.1); the host text goes, and the tests turn the host row from a refusal into an ask that launches.
+
 ## Modification targets
 
 None declared. A target is a symbol this design tells an implementer to modify; declaring one requires a search of the whole worktree for it. Nothing forces a recommendation to be declared, so an empty section is not evidence that none exist.

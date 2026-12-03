@@ -1,6 +1,6 @@
 {
   "name": "inbox",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "One inbox between agent sessions and the user: sessions post questions, owed actions and reports through four tools (post, answer, mine, wait), and the user answers them in one front desk session. Off until lonic/inbox.md in Claude Code's configuration directory (~/.claude unless CLAUDE_CONFIG_DIR is set) says `inbox: on`.",
   "author": {
     "name": "kolonicsmate"

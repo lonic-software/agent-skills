@@ -49,12 +49,6 @@ const QUOTE_MAX = 2000
 const ASKED_KEEP = 16
 /** How long a session's start waits for the `start` tool to be declared. A clock wait is the hook's own time, so it stays well under a hook's budget. */
 const START_WAIT_MS = 2000
-/**
- * Why a start is refused where a host program answers the session's permission questions. A start
- * counts as confirmed only when the user answers Claude Code's own dialog, and the host can answer
- * in their place, so no call can succeed in such a session: the text says so to the model.
- */
-const HOST_REFUSAL = "the program hosting this session answers its permission questions, and a start must be confirmed by the user in Claude Code's own dialog, so `start` cannot succeed in this session and is not to be called again here: tell the user to start the session from a front desk in a terminal"
 /** Who raised a call the model made in the session's own loop, as the engine names it. */
 const MODEL = { plugin: 'engine', tier: 'core' } as const
 
@@ -629,9 +623,10 @@ export const register: Register = on => {
   // it would be recorded above as the user's words.
   on('prompt.suggest', async ($, e, next) => ((await mayBeFrontDesk($)) ? { isShown: false } : next(e)))
 
-  // Every call of `start` is put to the person, or refused: this hook never answers allow, and
-  // never hands up the verdict it heard. An ask it hands up stays the engine's own, which a rule
-  // or a classifier settles; an ask it makes is the person's to answer, with no rule kept. Only the
+  // Every call of `start` is put to the person, or to the program hosting the session, or
+  // refused: this hook never answers allow, and never hands up the verdict it heard. An ask it
+  // hands up stays the engine's own, which a rule or a classifier settles; an ask it makes is the
+  // person's to answer, with no rule kept (a host answers it as it does, see the README). Only the
   // model's own call in the session's main loop is asked about: on a plugin's call the engine turns
   // every ask into an allow, with nobody asked. A guard that fails is skipped by the engine, which
   // under an allow rule would let the call run: so every step is inside the try, and `tool.run`
@@ -649,9 +644,9 @@ export const register: Register = on => {
       if (refusal !== null) return refuse(refusal)
       const beneath = await next(e)
       if (beneath.decision !== 'ask' && beneath.decision !== 'allow') return refuse(`the session's permissions refuse this tool${typeof beneath.reason === 'string' && beneath.reason !== '' ? ` (${beneath.reason})` : ''}`)
-      // The desktop app answers its sessions' permission questions itself, and is such a host.
-      if (e.approver === 'host') return refuse(HOST_REFUSAL)
-      if (e.approver !== 'person') return refuse('nobody is here to confirm it: a start is confirmed by the user each time, at the front desk')
+      // The ask goes to the person at Claude Code's dialog, or to the program hosting the session,
+      // which the desktop app is: it shows the user its own dialog (the user's decision, part 1g).
+      if (e.approver !== 'person' && e.approver !== 'host') return refuse('nobody is here to confirm it: a start is confirmed by the user each time, at the front desk')
       asked.set(e.tool_use_id, { to: to as string, to_dir: to_dir as string })
       for (const id of asked.keys()) {
         if (asked.size <= ASKED_KEEP) break
