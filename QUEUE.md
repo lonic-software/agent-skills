@@ -45,8 +45,8 @@ first in importance and that the panel comes last; the rest of the order is not 
     got the tool. Reproduced on 2026-12-03, with a driver standing in for the app; the mod now
     also offers it at `classic.SessionStart`, which the move raises in the new folder. The app
     answers its sessions' permission requests itself, so a start there is refused with its own
-    reason (question 2026-12-03-bfa8 asks whether the app's dialog may confirm one). Designed in `docs/design/2026-12-03-desk-claim.md` and
-    implemented in the same pull request.
+    reason (question 2026-12-03-bfa8 asks whether the app's dialog may confirm one). Designed in
+    `docs/design/2026-12-03-desk-claim.md` and implemented in the same pull request.
   - [ ] **1h. A start says how the session runs.** `start` runs bare `claude --bg` in the
     checkout. It should take, within what the user asked for: the model and effort, and whether to
     run in the checkout or in a new worktree cut from a named branch (for example to continue work
