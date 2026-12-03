@@ -59,14 +59,33 @@ first in importance and that the panel comes last; the rest of the order is not 
     scope; and the front desk's brief, marked as the front desk's, followed only within that scope.
     Where the brief reaches beyond the user's words, the user's words win and the session asks the
     user. Applies to `start` and to `message`. Changes the 2026-12-02 rule below.
-  - [ ] **1e. A session says where it stopped.** A session that finishes or stops to wait for the
-    user says so, so the store knows its state. Today only a queue run posts a report when it
-    stops; a bare `/powerup` stop posts nothing. Not designed.
+  - [x] **1e. A session says where it stopped.** Narrowed in its design to the state Claude Code
+    reports: a work session's mod keeps, beside its registry file, whether the session is busy,
+    waiting for the user (and on what) or idle, and since when, and the front desk's `mine` shows
+    it. The session's agent does nothing. Designed in `docs/design/2026-12-02-session-state.md` and
+    implemented in the same pull request. The end of the last turn was split off, see 1j.
   - [ ] **1f. Resuming a session that stopped.** Split from 1d on 2026-12-02. Stopping a session
     belongs here too. Not designed. What the spikes for 1d showed, in Claude Code 2.1.334: a
     stopped background session stays listed by `claude agents --json --all`; `claude --bg --resume
     <id>` wakes it under its id; resuming one that still runs starts a copy; an interactive
-    session that ended is in neither list.
+    session that ended is in neither list. What an ended session leaves in the store (today
+    nothing: its registry file and its state file go) is decided here, by what a resume needs.
+    Stopping a session ends its turn with an empty text (seen in the 1e spike).
+  - [ ] **1j. The end of a session's last turn.** Split from 1e on 2026-12-02: the store would keep
+    why a session's last turn ended and a bounded part of its final text, so the front desk can
+    say where a session stopped without asking it. Not designed. The user decided on 2026-12-03:
+    not now, but keep the part. Four questions go with it: the turn that
+    answers a front desk's request is the session's own, so the kept text would often be that
+    reply; a turn ended by a declined dialog or by stopping the session has an empty text; the kept
+    text would put every project's session words in one folder and in the front desk's context,
+    while `answer` compares nothing with what the user sent (item 7); and how much of that text
+    the store may hold (design memo `docs/design/2026-12-02-session-state.md`, C12(1)).
+  - [ ] **1k. Speaking up when a session starts to wait.** Since 1e the front desk can see that a
+    session waits at a permission dialog or a question, but only when it calls `mine`. The user
+    decided on 2026-12-03 that a session hanging on something that cannot be resolved without them
+    should be told to them, which widens the decision below beyond entries. Not designed; which
+    kinds of waiting count, and when the front desk speaks, are for its design (design memo
+    `docs/design/2026-12-02-session-state.md`, C9).
 
   Decided by the user on 2026-12-02, and binding on every part:
   - The front desk may ask a session for status without confirming with the user first, and
@@ -76,6 +95,11 @@ first in importance and that the panel comes last; the rest of the order is not 
   - Starting or resuming a session is confirmed with the user each time.
   - The front desk speaks up by itself only for entries that need the user (a question or an owed
     action).
+
+  Decided by the user on 2026-12-03 (question 2026-12-02-7ee6):
+  - The front desk also tells the user when a session hangs on something that cannot be resolved
+    without them (part 1k, not built yet).
+  - The end of a session's last turn is not kept now, and its part stays in the queue (1j).
 - [ ] **2. The queue and ideas in the store.** A project's queue can live in the store, chosen per
   project. An idea is a queue item whose work is "explore this", so both are one thing. The front
   desk can file one for a project. Touches queue-run's queue lookup and queue-fleet's `fleet` tool,
@@ -120,10 +144,12 @@ first in importance and that the panel comes last; the rest of the order is not 
   it either: the next tool call from any session, an older one included, writes them back in that
   session's version. The newest version that wrote to a store should win, and an older session
   should never write its notes over a newer store's (added 2026-12-02, see items 18–21).
-- [ ] **15. Left-over prompts files are swept away.** A front desk's `.typed` file can outlive its
-  registry file (a session that died without an end, an end while the inbox was off). The server
-  does not read it unless that session is resumed and registers again, and nothing removes it. A prompt's record could also take its session id when
-  the prompt is sent, not when it is written, so that none lands under the session that follows.
+- [ ] **15. Left-over prompts and state files are swept away.** A front desk's `.typed` file, and
+  since part 1e a work session's `.state` file, can outlive its registry file (a session that died
+  without an end, an end while the inbox was off). The server does not read it unless that session
+  is resumed and registers again, and nothing removes it. A prompt's record could also take its
+  session id when the prompt is sent, not when it is written, so that none lands under the session
+  that follows.
 - [ ] **16. Speaking up without a nudge.** The front desk speaks only when the posting session's
   line reaches it while it runs. An entry posted by a session without the mod, or while no front
   desk was running, is found only by the count and `mine`, and by a `wait` loop when one is running

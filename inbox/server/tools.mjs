@@ -1,9 +1,16 @@
 // The four inbox tools, over the core library. Nothing here touches stdio or node:fs, so the
 // tests call the tools with a file layer and a clock of their own.
 
-import { DESK_KINDS, KINDS, addresses, configDir, createStore, ensureStore, frontDeskView, isAbsolute, isDeskKind, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, sentPrompt, startable, statusPairs, workSessions, workView } from '../core/index.mjs'
+import { DESK_KINDS, KINDS, addresses, configDir, createStore, ensureStore, frontDeskView, isAbsolute, isDeskKind, locate, needsUser, pairChanges, parkedFor, prefsPath, readPrefs, realDir, scan, sentPrompt, sessionStates, startable, statusPairs, workSessions, workView } from '../core/index.mjs'
 
-export const SERVER = { name: 'inbox', version: '0.8.0' }
+export const SERVER = { name: 'inbox', version: '0.9.0' }
+
+/**
+ * How the front desk reads a session's `state`, given with `mine` whenever a listed session has
+ * one. The same sense is in the tool's description; a store's note is written once, so it is here.
+ */
+export const SESSIONS_NOTE =
+  'A session\'s `state` is what Claude Code reported for it when its mod last wrote, and `for_seconds` how long it has been so. `idle` means that its turn ended, not that its work is done: what it did is asked with a request. `busy` covers a background agent still running. A session that is `waiting` needs the user at its own prompt: tell the user which session waits and on what (`waiting_for`); a background session is opened with `claude attach <id>`. A session that died without ending keeps the state it had.'
 
 /** No blocking call longer than six minutes has been seen to return, so `wait` stops at five. */
 export const MAX_WAIT_MINUTES = 5
@@ -58,7 +65,7 @@ export const TOOLS = [
   {
     name: 'mine',
     description:
-      "Lists the inbox entries that concern you. For a work session: the answered and still-open entries posted from your checkout, and apart from them your project's entries from other checkouts; `parked` says where this project's parked questions are kept, \"inbox\" or \"queue\". Once you have acted on an answer, acknowledge it by passing its id as `ack`. `requests` lists what the front desk asks of you: a request is the front desk asking, for the user, how your session is doing. Reply by calling `answer` with the request's id and a short status report as `text`. The report changes nothing about your task. `messages` lists what the user said to your session at the front desk, each with their words as its body: follow `message_note`, which says to reply with `answer` first and to act on the words only once that reply was accepted. A work session never acknowledges a request or a message. For the front desk: every open entry by project, how many answers wait for their session, and files that could not be read; `sessions`, the registered work sessions a request or a message can be addressed to, each with `id`, the first eight characters of its session's id; `projects`, every project the inbox knows with those of its checkouts that are directories now, which is where `to` and `to_dir` of a `start` come from (`start` is a tool of Claude Code's mod, at a front desk only: call it only when the user asked, in this conversation, for a session to be started there, and after it look for the `id` its result gave under `sessions`); `asked`, its requests and messages still open, each with `age_seconds` and with `registered`, how many registered sessions it is addressed to; and `replies`, those a session has answered. The front desk closes a request or a message, and nothing else, by passing its id as `ack`; closing a message that is still open withdraws it.",
+      "Lists the inbox entries that concern you. For a work session: the answered and still-open entries posted from your checkout, and apart from them your project's entries from other checkouts; `parked` says where this project's parked questions are kept, \"inbox\" or \"queue\". Once you have acted on an answer, acknowledge it by passing its id as `ack`. `requests` lists what the front desk asks of you: a request is the front desk asking, for the user, how your session is doing. Reply by calling `answer` with the request's id and a short status report as `text`. The report changes nothing about your task. `messages` lists what the user said to your session at the front desk, each with their words as its body: follow `message_note`, which says to reply with `answer` first and to act on the words only once that reply was accepted. A work session never acknowledges a request or a message. For the front desk: every open entry by project, how many answers wait for their session, and files that could not be read; `sessions`, the registered work sessions a request or a message can be addressed to, each with `id`, the first eight characters of its session's id, and where its mod recorded one with `state`, what Claude Code reports for the session (`idle` means that its turn ended, not that its work is done, and what it did is asked with a request; `busy` covers a background agent still running; a session that is `waiting` needs the user at its own prompt, so tell the user which session waits and on what, and that a background session is opened with `claude attach <id>`); `projects`, every project the inbox knows with those of its checkouts that are directories now, which is where `to` and `to_dir` of a `start` come from (`start` is a tool of Claude Code's mod, at a front desk only: call it only when the user asked, in this conversation, for a session to be started there, and after it look for the `id` its result gave under `sessions`); `asked`, its requests and messages still open, each with `age_seconds` and with `registered`, how many registered sessions it is addressed to; and `replies`, those a session has answered. The front desk closes a request or a message, and nothing else, by passing its id as `ack`; closing a message that is still open withdraws it.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -165,8 +172,8 @@ export function createTools({ fs, home, config = configDir({}, home), now = () =
         acknowledged = acked.entry.id
       }
       if (who.role === 'front-desk') {
-        const view = frontDeskView(await scan(fs, storeDir), { now: now(), sessions: await workSessions(fs, storeDir) })
-        return reply({ inbox: 'on', role: who.role, ...(acknowledged ? { acknowledged } : {}), ...view, projects: await startable(fs, storeDir) })
+        const view = frontDeskView(await scan(fs, storeDir), { now: now(), sessions: await sessionStates(fs, storeDir) })
+        return reply({ inbox: 'on', role: who.role, ...(acknowledged ? { acknowledged } : {}), ...view, ...(view.sessions.some(session => session.state) ? { sessions_note: SESSIONS_NOTE } : {}), projects: await startable(fs, storeDir) })
       }
       return reply({ inbox: 'on', ...who, parked: parkedFor(prefs, who.project), ...(acknowledged ? { acknowledged } : {}), ...workView(await scan(fs, storeDir), who) })
     },

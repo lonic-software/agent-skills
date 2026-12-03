@@ -624,7 +624,7 @@ function desk(s) {
 // The enforcer of the shared life: what a request does, a message does, because nothing but the
 // table in the entry module tells the two apart. Wrong implementation: one comparison of a kind to
 // either name, in any spelling, put back anywhere in the store, the server or the mod.
-test('the mod removes a file in one function, which removes a registry file and its prompts together', () => {
+test('the mod removes a file in one function, which removes a registry file with its prompts and its state', () => {
   assert.deepEqual(readdirSync(new URL('../hooks/', import.meta.url)).filter(name => /\.(?:mjs|ts)$/.test(name)), ['register.ts'])
   const lines = readFileSync(new URL('../hooks/register.ts', import.meta.url), 'utf8').split(/\r?\n/)
   // The word anywhere in code, however the function is reached.
@@ -634,7 +634,7 @@ test('the mod removes a file in one function, which removes a registry file and 
   assert.notEqual(from, -1)
   const to = lines.findIndex((line, n) => n > from && line === '}')
   const inside = lines.slice(from, to).filter(line => removal.test(line)).map(line => line.trim())
-  assert.deepEqual(inside, ['await $.fs.remove(path).catch(() => {})', 'await $.fs.remove(typedPath(path)).catch(() => {})'])
+  assert.deepEqual(inside, ['await $.fs.remove(path).catch(() => {})', 'await $.fs.remove(typedPath(path)).catch(() => {})', 'await $.fs.remove(statePath(path)).catch(() => {})'])
   lines.forEach((line, n) => {
     if (n < from || n > to) assert.equal(removal.test(line) && !/^\s*(?:\*|\/\/)/.test(line), false, `hooks/register.ts:${n + 1} removes a file outside forget: ${line.trim()}`)
   })
@@ -1173,4 +1173,83 @@ test('a checkout is another directory than the store only when both resolve, to 
   // A file access that cannot resolve a path: nothing is told apart.
   assert.equal(await checkoutStanding({ stat }, STORE, '/work/slot'), 'unresolved')
   assert.equal(await checkoutStanding({ stat }, STORE, '/work/file'), 'gone')
+})
+
+// Session-state C11, T10 to T12 (design memo 2026-12-02-session-state). The front desk sees, for
+// each registered work session, the state its mod recorded beside its registry file. Wrong
+// implementations: reading every `.state` file whatever stands beside it, passing the parsed
+// object through, counting `for_seconds` by another clock than the server's, and showing the
+// note, or the state, to a work session.
+test("the front desk's mine shows each work session's recorded state, and only a well-formed one beside that session's record", async () => {
+  const s = setup()
+  const t = toolsFor(s.home, { now: () => new Date('2026-12-02T12:00:00.000Z') })
+  const state = (id, record) => {
+    mkdirSync(join(s.store, '.sessions'), { recursive: true })
+    writeFileSync(join(s.store, '.sessions', `${id}.state`), typeof record === 'string' ? record : `${JSON.stringify(record)}\n`)
+  }
+  const sessions = async () => (await t('mine', { cwd: s.store })).sessions.sort((a, b) => (a.id < b.id ? -1 : 1))
+
+  // With no state file anywhere, the reply is as before: no state and no note.
+  registered(s, 'w-a', work(s.work, s.work))
+  const before = await t('mine', { cwd: s.store })
+  assert.equal('sessions_note' in before, false)
+  assert.deepEqual(before.sessions, [{ id: 'w-a', project: s.work, dir: s.work }])
+  const workBefore = await t('mine', { cwd: s.work })
+
+  state('w-a', { id: 'w-a', status: 'waiting', waitingFor: 'permission prompt', since: '2026-12-02T11:58:30.000Z' })
+  registered(s, 'w-b', work(s.work, s.work))
+  state('w-b', { id: 'w-b', status: 'idle', since: '2026-12-02T11:00:00.000Z', reason: 'a field a later version adds' })
+  // Beside a front desk's record, with no record at all, and naming another id: none counts.
+  // The front desk's record is given a project and a checkout, so that its role alone sets it apart.
+  registered(s, 'fd-c', { role: 'front-desk', project: s.work, dir: s.work })
+  state('fd-c', { id: 'fd-c', status: 'busy' })
+  state('w-gone', { id: 'w-gone', status: 'busy' })
+  registered(s, 'w-d', work(s.work, s.work))
+  state('w-d', { id: 'w-other', status: 'busy' })
+  // Malformed or cut short, an unknown status, and each field ill formed.
+  for (const [id, text] of [
+    ['w-e', ''],
+    ['w-f', '{"id":"w-f","status":"bu'],
+    ['w-g', { id: 'w-g', status: 'asleep' }],
+    ['w-h', { id: 'w-h', status: 'waiting', waitingFor: 'Permission Prompt', since: 'yesterday' }],
+    ['w-i', { id: 'w-i', status: 'idle', waitingFor: 'input needed' }],
+    ['w-j', { id: 'w-j', status: 'waiting', waitingFor: 'x'.repeat(41) }],
+  ]) {
+    registered(s, id, work(s.work, s.work))
+    state(id, text)
+  }
+  // A state file that cannot be read at all.
+  registered(s, 'w-k', work(s.work, s.work))
+  mkdirSync(join(s.store, '.sessions', 'w-k.state'))
+
+  const front = await t('mine', { cwd: s.store })
+  assert.equal(front.isError, false)
+  const at = { project: s.work, dir: s.work }
+  assert.deepEqual(await sessions(), [
+    { id: 'w-a', ...at, state: { status: 'waiting', waiting_for: 'permission prompt', for_seconds: 90 } },
+    { id: 'w-b', ...at, state: { status: 'idle', for_seconds: 3600 } },
+    { id: 'w-d', ...at },
+    { id: 'w-e', ...at },
+    { id: 'w-f', ...at },
+    { id: 'w-g', ...at },
+    { id: 'w-h', ...at, state: { status: 'waiting' } },
+    { id: 'w-i', ...at, state: { status: 'idle' } },
+    { id: 'w-j', ...at, state: { status: 'waiting' } },
+    { id: 'w-k', ...at },
+  ])
+  assert.equal(
+    front.sessions_note,
+    "A session's `state` is what Claude Code reported for it when its mod last wrote, and `for_seconds` how long it has been so. `idle` means that its turn ended, not that its work is done: what it did is asked with a request. `busy` covers a background agent still running. A session that is `waiting` needs the user at its own prompt: tell the user which session waits and on what (`waiting_for`); a background session is opened with `claude attach <id>`. A session that died without ending keeps the state it had.",
+  )
+  const description = TOOLS.find(tool => tool.name === 'mine').description
+  for (const sense of ['`idle` means that its turn ended, not that its work is done', '`busy` covers a background agent still running', 'a session that is `waiting` needs the user at its own prompt', '`claude attach <id>`']) {
+    assert.equal(description.includes(sense), true, sense)
+  }
+
+  // A work session's reply is unchanged, and so is the count a post makes, the unreadable file included.
+  assert.deepEqual(await t('mine', { cwd: s.work }), workBefore)
+  registered(s, 'fd-said', { role: 'front-desk' })
+  const posted = await t('post', { cwd: s.store, kind: 'request', to: s.work })
+  assert.equal(posted.isError, false, JSON.stringify(posted))
+  assert.equal(posted.registered, 10)
 })

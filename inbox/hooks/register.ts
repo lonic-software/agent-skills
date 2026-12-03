@@ -1,5 +1,5 @@
-import type { EngineInterface, Register } from 'claude-code'
-import { DESK_KINDS, ID_RE, SHORT_ID, TYPED_KEEP, addresses, checkoutStanding, configDir, dirname, homeDir, isDeskKind, isOneLine, join, knownProjects, layout, locate, needsUser, parseEntry, readPrefs, realDir, readTyped, registry, scan, shownTo, speakUp, typedPath, waitingCount } from '../core/index.mjs'
+import type { EngineInterface, Register, SessionState } from 'claude-code'
+import { DESK_KINDS, ID_RE, SHORT_ID, TYPED_KEEP, addresses, checkoutStanding, configDir, dirname, homeDir, isDeskKind, isOneLine, join, knownProjects, layout, locate, needsUser, parseEntry, readPrefs, realDir, readState, readTyped, registry, scan, shownTo, speakUp, statePath, typedPath, waitingCount } from '../core/index.mjs'
 import type { DeskKind, ReadAccess, Scanned, Who } from '../core/index.mjs'
 
 const TOOLS = ['post', 'answer', 'mine', 'wait'] as const
@@ -71,6 +71,8 @@ const SENT_BY_USER: readonly string[] = ['composer', 'bridge']
 // restart or a reload, and no event moves one from a session id to another (design memo, C32).
 // What the user sent at a front desk is not kept here but in a file beside the session's registry
 // file, which goes wherever that file goes: it belongs to one session id, and a reload starts without it.
+// What a work session is doing is not kept here either: the engine answers that at any moment, and
+// since when is in the state file beside the registry file.
 let ticking: { cancel(): void } | undefined
 /** The registry file this load last wrote. */
 let registered: string | undefined
@@ -156,14 +158,59 @@ async function put($: EngineInterface, fs: ReadAccess, path: string, id: string,
 }
 
 /**
- * Removes a registry file and the prompts kept beside it. Neither needs to be there. It is the one
- * place the mod removes a file (a test holds it to that), so no path removes a registry file and
- * leaves the prompts. A prompts file can still be left behind, as when a session dies without an
- * end; the server reads none that has no registry record beside it.
+ * Removes a registry file with the prompts and the state kept beside it. None needs to be there.
+ * It is the one place the mod removes a file (a test holds it to that), so no path removes a
+ * registry file and leaves the others. A prompts file or a state file can still be left behind, as
+ * when a session dies without an end; the server reads none that has no registry record beside it.
  */
 async function forget($: EngineInterface, path: string) {
   await $.fs.remove(path).catch(() => {})
   await $.fs.remove(typedPath(path)).catch(() => {})
+  await $.fs.remove(statePath(path)).catch(() => {})
+}
+
+/**
+ * Writes what the engine reports the session `id` as doing into the state file beside its registry
+ * file: the status, what it waits on, and since when. It is called inside a link of the registry's
+ * line, by a work session only. The state is asked of the engine here, and `heard`, the state an
+ * event came with, stands in only where the engine gives none: a turn's end, or an event that
+ * waited in the line, says nothing sure about now. `since` is kept from the file already there when
+ * that file is this id's record of the same status and the same thing waited on; a file that is
+ * missing, cannot be read or is another's starts anew, by the clock. An unchanged text is not
+ * written again.
+ */
+async function mark($: EngineInterface, fs: ReadAccess, sessions: string, id: string, heard?: SessionState) {
+  const state = (await $.session.info()).state ?? heard
+  if (state === undefined) return
+  const waitingFor = state.status === 'waiting' ? state.waitingFor : undefined
+  const path = statePath(join(sessions, registryName(id)))
+  const old = await fs.read(path)
+  const was = readState(old, id)
+  const since = was?.since !== undefined && was.status === state.status && was.waitingFor === waitingFor ? was.since : new Date(await $.clock.now()).toISOString()
+  const text = `${JSON.stringify({ id, status: state.status, ...(waitingFor === undefined ? {} : { waitingFor }), since })}\n`
+  if (old !== text) await $.fs.write(path, text)
+}
+
+/**
+ * Asks, when the engine reports a change of state, that a work session's state file say so. It
+ * runs in the registry's line and nothing waits for it. Nothing is written where the registry
+ * writes nothing: with the inbox off, before the tools have made `.sessions`, under an ended id.
+ * And nothing at a front desk, or where the session's directory cannot be had: nothing reads a
+ * front desk's state. Only a scan's link orders the state write after the registry write: an
+ * event's link can come before the session's first registry write, or just after another session
+ * removed its files, and the state file it writes is then read by nothing until the next scan
+ * registers the session again.
+ */
+function note($: EngineInterface, heard: SessionState) {
+  void inLine(async () => {
+    const fs = access($)
+    const where = await place($, fs)
+    const at = where === null ? undefined : await sessionDir($)
+    if (where === null || at === undefined || at === where.storeDir) return
+    if (!(await isDir(fs, where.sessions))) return
+    const id = await $.session.id()
+    if (id !== ended) await mark($, fs, where.sessions, id, heard)
+  }).catch(() => {})
 }
 
 /**
@@ -218,7 +265,10 @@ async function mayBeFrontDesk($: EngineInterface): Promise<boolean> {
 /**
  * Asks that the session's registry file exist, where the store has a `.sessions` directory. The
  * tools make the store; `$.fs.write` would make it too, so nothing is written until that directory
- * is there. No scan waits for this, and a write that fails stops nothing.
+ * is there. No scan waits for this, and a write that fails stops nothing. A work session's state
+ * file is written in the same link, after the registry file: this is what gives a state to a
+ * session that started idle, which raises no event. A state write that fails, or never returns,
+ * leaves the registry file written.
  *
  * The session id is read here, in the link, and not when the scan started: a scan can be under
  * way when the session ends or a clear changes the id.
@@ -227,7 +277,9 @@ function keep($: EngineInterface, fs: ReadAccess, where: Where, who: Who) {
   void inLine(async () => {
     if (!(await isDir(fs, where.sessions))) return
     const id = await $.session.id()
-    if (id !== ended) await put($, fs, join(where.sessions, registryName(id)), id, who)
+    if (id === ended) return
+    await put($, fs, join(where.sessions, registryName(id)), id, who)
+    if (who.role === 'work') await mark($, fs, where.sessions, id)
   }).catch(() => {})
 }
 
@@ -486,6 +538,13 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId === undefined) void look($, true)
     return done
+  })
+
+  // What the engine reports the session as doing, kept for the front desk to read. The event is
+  // passed on at once; the write is asked for and not waited for.
+  on('session.state', ($, e, next) => {
+    note($, e)
+    return next(e)
   })
 
   // The timer goes only when this plugin is unloaded. After any other end the process either exits,

@@ -2,7 +2,7 @@
 // stands beneath the mod's `$.fs` calls and behaves as the real one does where the mod depends on
 // it: a write creates the directories above it, and a read, a list, a stat or a remove of a
 // missing path rejects.
-import type { ClassicHookInputs, PromptOrigin, SessionEndReason } from 'claude-code'
+import type { ClassicHookInputs, PromptOrigin, SessionEndReason, SessionState } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { KINDS, dirname, serializeEntry } from '../core/index.mjs'
 import type { DeskKind, Kind, Status } from '../core/index.mjs'
@@ -11,7 +11,7 @@ import type { DeskKind, Kind, Status } from '../core/index.mjs'
 let activity = 0
 
 /** Every call into the engine that the world below answers for the mod. */
-type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every' | 'clock.sleep' | 'tool.register' | 'process.run'
+type Call = 'session.info' | 'env.get' | 'fs.read' | 'fs.list' | 'fs.stat' | 'fs.write' | 'fs.remove' | 'session.cwd' | 'session.id' | 'session.send' | 'ui.status' | 'clock.every' | 'clock.sleep' | 'clock.now' | 'tool.register' | 'process.run'
 
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 
@@ -63,11 +63,11 @@ function world(on: On, options: Options) {
     w.failed += 1
     throw new Error(`${call} failed`)
   }
-  /** The kit's clock answers `clock.every` and `clock.sleep`; an event has one answer, so this goes in front of it. */
+  /** The kit's clock answers `clock.every`, `clock.sleep` and `clock.now`; an event has one answer, so this goes in front of it. */
   const onClock = ((name: string, ...rest: unknown[]) => {
     const answer = rest.pop() as (...args: unknown[]) => unknown
     const through = (...args: unknown[]) => {
-      if (name === 'clock.every' || name === 'clock.sleep') called(name)
+      if (name === 'clock.every' || name === 'clock.sleep' || name === 'clock.now') called(name)
       return answer(...args)
     }
     return (on as unknown as (name: string, ...rest: unknown[]) => unknown)(name, ...rest, through)
@@ -85,7 +85,9 @@ function world(on: On, options: Options) {
     /** Every call of this kind waits until the promise settles: a read that does not answer. */
     stalled: undefined as { call: Call; until: Promise<void> } | undefined,
     /** Set to hold calls back: the next read of the preference file, the next stat of the store's `.sessions`, the next write, or every listing of the entries. */
-    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void>; register?: Promise<void> },
+    held: {} as { prefs?: Promise<void>; sessions?: Promise<void>; entries?: Promise<void>; write?: Promise<void>; register?: Promise<void>; state?: Promise<void> },
+    /** What `$.session.info()` gives as the session's state; left unset, it gives none. */
+    state: undefined as SessionState | undefined,
     /** Every write is refused, as on a disk that is full or read-only. */
     isRefusingWrites: false,
     /** A file that is there and cannot be read. */
@@ -129,6 +131,11 @@ function world(on: On, options: Options) {
       file(`/store/.sessions/${id}.json`, `${JSON.stringify({ id, ...record })}\n`)
     },
     registry,
+    /** The state kept beside a session's registry file, or undefined when there is no such file. */
+    stateOf(id: string, dir = '/store'): unknown {
+      const text = files.get(`${dir}/.sessions/${id}.state`)
+      return text === undefined ? undefined : JSON.parse(text)
+    },
     /** The prompts kept beside a session's registry file, or undefined when there is no such file. */
     typed(id: string): unknown {
       const text = files.get(`/store/.sessions/${id}.typed`)
@@ -196,6 +203,13 @@ function world(on: On, options: Options) {
       await gate
       activity += 1
     }
+    // The next write of a state file, and no other write.
+    if (w.held.state !== undefined && e.path.endsWith('.state')) {
+      const gate = w.held.state
+      w.held.state = undefined
+      await gate
+      activity += 1
+    }
     w.writes.push(e.path)
     file(e.path, e.text)
     return { value: undefined }
@@ -217,7 +231,7 @@ function world(on: On, options: Options) {
   on('session.info', async () => {
     called('session.info')
     await stall('session.info')
-    return { value: (options.platform === null ? {} : { platform: options.platform ?? 'macos' }) as never }
+    return { value: { ...(options.platform === null ? {} : { platform: options.platform ?? 'macos' }), ...(w.state === undefined ? {} : { state: w.state }) } as never }
   })
   on('session.start', ($, e) => ({ cwd: options.cwd }) as never)
   on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
@@ -229,6 +243,7 @@ function world(on: On, options: Options) {
     return w.gone.has(e.to) ? { isDelivered: false as const, reason: 'no live session has that id' } : { isDelivered: true as const }
   })
   on('turn.complete', () => ({ text: '' }))
+  on('session.state', ($, e) => ({ status: e.status }))
   on('prompt.submit', ($, e) => {
     const entered = w.entering?.(e.text) ?? { text: e.text }
     if ('text' in entered) w.prompts.push(entered.text)
@@ -505,6 +520,8 @@ test('a post nudges the front desks, an answer the work sessions of the entry’
   w.gone.add('fd-gone')
   // What each front desk recorded of its user's prompts goes with its registry file, and only then.
   for (const id of ['fd-gone', 'fd-live']) w.file(`/store/.sessions/${id}.typed`, `${JSON.stringify({ id, typed: [`said at ${id}`] })}\n`)
+  // So does a state file (session-state C7): no front desk writes one, and `forget` takes it all the same.
+  for (const id of ['fd-gone', 'fd-live']) w.file(`/store/.sessions/${id}.state`, `${JSON.stringify({ id, status: 'idle' })}\n`)
   w.entry('2026-12-01-14a0', 'question', 'open')
 
   w.reply = { inbox: 'on', id: '2026-12-01-14a0', kind: 'question', status: 'open' }
@@ -513,6 +530,8 @@ test('a post nudges the front desks, an answer the work sessions of the entry’
   expect(w.sends.map(send => send.to).sort()).toEqual(['fd-gone', 'fd-live'])
   expect(w.registry('fd-gone')).toBe(undefined)
   expect(w.typed('fd-gone')).toBe(undefined)
+  expect(w.stateOf('fd-gone')).toBe(undefined)
+  expect(w.stateOf('fd-live')).toEqual({ id: 'fd-live', status: 'idle' })
   expect(w.registry('fd-live')).toEqual(FRONT('fd-live'))
   expect(w.typed('fd-live')).toEqual({ id: 'fd-live', typed: ['said at fd-live'] })
   expect(w.registry('work-14')).toEqual(WORK('work-14'))
@@ -545,8 +564,10 @@ test('an answer nudges only the work sessions of the entry’s checkout', async 
 // Clause 16.
 test('the mod makes no store: nothing is written until the tools have made .sessions', async ($, on) => {
   const w = world(on, { cwd: REPO, id: 'work-16' })
+  w.state = { status: 'busy' }
   const everyHook = async (round: number) => {
     await start($, REPO)
+    await after($.session.state({ status: 'idle' }))
     await turn($)
     await tick(w)
     await tick(w)
@@ -567,9 +588,10 @@ test('the mod makes no store: nothing is written until the tools have made .sess
 
   w.mkdir('/store/.sessions')
   await turn($)
-  expect(w.writes).toEqual(['/store/.sessions/work-16-2.json'])
+  expect(w.writes).toEqual(['/store/.sessions/work-16-2.json', '/store/.sessions/work-16-2.state'])
   await turn($)
-  expect(w.writes).toEqual(['/store/.sessions/work-16-2.json'])
+  await after($.session.state({ status: 'busy' }))
+  expect(w.writes).toEqual(['/store/.sessions/work-16-2.json', '/store/.sessions/work-16-2.state'])
 })
 
 // Clause 17, the desk-ask memo's C6 and the desk-relay memo's C11(1). The counts separate the
@@ -631,7 +653,9 @@ test('with the inbox off the mod reads no store and shows no count', async ($, o
   w.makeStore()
   w.entry('2026-12-01-0ff0', 'question', 'open')
   w.file(PREFS, 'inbox: off\nstore: /store\n')
+  w.state = { status: 'idle' }
   await turn($)
+  await after($.session.state({ status: 'busy' }))
   expect(w.status).toBe(undefined)
   expect(w.writes).toEqual([])
   expect(w.listings).toBe(0)
@@ -879,14 +903,19 @@ test('a changed store line moves the registry file, and the file written is the 
   w.makeStore()
   w.mkdir('/elsewhere/.sessions')
   w.entry('2026-12-01-21a0', 'question', 'answered')
+  w.state = { status: 'idle' }
   await turn($)
   expect(w.registry('work-21')).toEqual(WORK('work-21'))
+  expect(w.stateOf('work-21')).toEqual({ id: 'work-21', status: 'idle', since: '1970-01-01T00:00:00.000Z' })
   expect(w.status).toBe('inbox 1')
 
+  // The state file goes with the registry file it stood beside (session-state C7).
   w.file(PREFS, 'inbox: on\nstore: /elsewhere\n')
   await turn($)
   expect(w.registry('work-21')).toBe(undefined)
+  expect(w.stateOf('work-21')).toBe(undefined)
   expect(JSON.parse(w.files.get('/elsewhere/.sessions/work-21.json') ?? 'null')).toEqual(WORK('work-21'))
+  expect(w.stateOf('work-21', '/elsewhere')).toEqual({ id: 'work-21', status: 'idle', since: '1970-01-01T00:00:00.000Z' })
 
   // A previous file that cannot be removed stays, and does not stop the new one or the count.
   w.mkdir('/third/.sessions')
@@ -906,8 +935,10 @@ test('a changed store line moves the registry file, and the file written is the 
   w.status = 'left over'
   await turn($)
   expect(w.status).toBe(undefined)
+  expect(w.stateOf('work-21', '/third')).toEqual({ id: 'work-21', status: 'idle', since: '1970-01-01T00:00:00.000Z' })
   await end($, w, 'logout')
   expect(w.files.has('/third/.sessions/work-21.json')).toBe(false)
+  expect(w.stateOf('work-21', '/third')).toBe(undefined)
 })
 
 // Clause 18, the end in each state of what the mod remembers writing.
@@ -997,31 +1028,34 @@ test('a registry write that fails or hangs holds back neither the count nor the 
 // `swept` is whether the registry file of a session that is gone was removed after its nudge.
 // A row with `desk` is a call only a front desk's `start` makes: the work session below never
 // reaches it, and the test after this one fails it where it is made.
-type Outcome = { status: string | undefined; nudged: boolean; registered: boolean; swept: boolean; desk?: true }
-const fine: Outcome = { status: 'inbox 1', nudged: true, registered: true, swept: true }
-const off: Outcome = { status: undefined, nudged: false, registered: false, swept: false }
+// `marked` is whether the session's state file was written (session-state C6).
+type Outcome = { status: string | undefined; nudged: boolean; registered: boolean; swept: boolean; marked: boolean; desk?: true }
+const fine: Outcome = { status: 'inbox 1', nudged: true, registered: true, swept: true, marked: true }
+const off: Outcome = { status: undefined, nudged: false, registered: false, swept: false, marked: false }
 const FAILURES: Record<Call, Outcome> = {
   // The home directory cannot be told, or the preference file read: the inbox is off.
   'session.info': off,
   'env.get': off,
   'fs.read': off,
   // The store cannot be listed: no entries to count, and no registry files to nudge.
-  'fs.list': { status: undefined, nudged: false, registered: true, swept: false },
+  'fs.list': { status: undefined, nudged: false, registered: true, swept: false, marked: true },
   // No path can be looked at. `.sessions` is not seen, so nothing is registered; `.git` is not
   // seen, so the session is taken for a work session of its bare directory, which no entry here
   // names, and nothing is counted. The registry files are still read and nudged.
-  'fs.stat': { status: undefined, nudged: true, registered: false, swept: true },
-  'fs.write': { ...fine, registered: false },
+  'fs.stat': { status: undefined, nudged: true, registered: false, swept: true, marked: false },
+  'fs.write': { ...fine, registered: false, marked: false },
   'fs.remove': { ...fine, swept: false },
   // The session has no role: no count and no file, and its post is still nudged for.
-  'session.cwd': { status: undefined, nudged: true, registered: false, swept: true },
-  'session.id': { ...fine, registered: false },
+  'session.cwd': { status: undefined, nudged: true, registered: false, swept: true, marked: false },
+  'session.id': { ...fine, registered: false, marked: false },
   // Every send is tried, none arrives, and a send that failed removes no file.
   'session.send': { ...fine, swept: false },
   'ui.status': { ...fine, status: 'never shown' },
   'clock.every': fine,
   // The start does not wait for the tool's declaration, which goes on by itself.
   'clock.sleep': fine,
+  // A state's time cannot be had: no state file, and the registry file is written before it.
+  'clock.now': { ...fine, marked: false },
   // The tool is not declared, and the session starts as it does without it.
   'tool.register': { ...fine, desk: true },
   // The call of `start` is the call's error, and it says that the program could not be run.
@@ -1043,11 +1077,13 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     w.gone.add('fd-0-gone')
     w.entry('2026-12-01-22a0', 'question', 'answered')
     w.status = 'never shown'
+    w.state = { status: 'idle' }
     w.rejecting = call
 
-    // The start returns and its scan has run, timer or no timer.
+    // The start returns and its scan has run, timer or no timer; so does a change of state.
     await start($, REPO)
     expect(w.status).toBe(expected.status)
+    expect(await returns(after($.session.state({ status: 'idle' })))).toBe(true)
     w.reply = { inbox: 'on', id: '2026-12-01-22a0', kind: 'question', status: 'open' }
     const ran = (await after($.tool.call({ tool: tool('post'), cwd: '/as/given', kind: 'question', title: 't' } as never))) as { text?: string }
     expect(ran.text).toBe(JSON.stringify(w.reply))
@@ -1057,6 +1093,7 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     expect(w.sends).toEqual(expected.nudged ? [{ to: 'fd-0-gone', text: 'inbox 2026-12-01-22a0' }, { to: 'fd-1-live', text: 'inbox 2026-12-01-22a0' }] : [])
     expect(w.registry('fd-0-gone')).toEqual(expected.swept ? undefined : FRONT('fd-0-gone'))
     expect(w.registry(id)).toEqual(expected.registered ? WORK(id) : undefined)
+    expect(w.stateOf(id)).toEqual(expected.marked ? { id, status: 'idle', since: '1970-01-01T00:00:00.000Z' } : undefined)
 
     // The end returns, and removes the file wherever the removal itself can be made: also a file
     // the mod does not remember, for a session whose directory cannot be had.
@@ -1068,6 +1105,7 @@ for (const call of keys(FAILURES as Record<Call, unknown> as Record<Call, true>)
     else expect(w.failed).toBeGreaterThan(0)
     const isRemovable = call !== 'fs.remove' && FAILURES[call] !== off
     expect(w.registry(id)).toEqual(isRemovable ? undefined : WORK(id))
+    if (isRemovable) expect(w.stateOf(id)).toBe(undefined)
     expect(w.registry('fd-1-live')).toEqual(FRONT('fd-1-live'))
   })
 }
@@ -1742,4 +1780,102 @@ test('with tool.register failing a front desk starts as it does without the tool
   expect((await run($, 'call-1')).deny).toBe('`claude --bg` could not be run, or did not return in time, so whether a session started is not known: "no implementation for process.run". Tell the user, and that `claude agents` lists the sessions that run.')
   expect(w.failed).toBe(1)
   expect(w.runs.length).toBe(1)
+})
+
+// Session-state C11 (design memo 2026-12-02-session-state). A work session keeps what the engine
+// reports it as doing in `.sessions/<id>.state`. The times here are the test clock's, which starts
+// at 0, and every expected text is written out.
+const T0 = '1970-01-01T00:00:00.000Z'
+const stateText = (id: string, status: string, since: string, waitingFor?: string) => `${JSON.stringify({ id, status, ...(waitingFor === undefined ? {} : { waitingFor }), since })}\n`
+const statePathOf = (id: string) => `/store/.sessions/${id}.state`
+const stateWrites = (w: World, id: string) => w.writes.filter(path => path === statePathOf(id)).length
+
+// T1, T5, T6. Wrong implementations: writing the event's state where the engine gives one (an
+// event that waited in the line is old news), never falling back to the event's state, stamping
+// `since` at every write, taking `since` from a file that is another id's, and rewriting an
+// unchanged text.
+test('a work session’s state file says what the engine reports, and since when that has been so', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-60' })
+  w.makeStore()
+  // A session that starts idle raises no event: its first scan writes the file.
+  w.state = { status: 'idle' }
+  await start($, REPO)
+  expect(w.files.get(statePathOf('work-60'))).toBe(stateText('work-60', 'idle', T0))
+
+  // The same state, later: nothing is written again, and `since` stays.
+  await w.clock.advance(5_000)
+  await turn($)
+  expect(stateWrites(w, 'work-60')).toBe(1)
+
+  // At an event, the engine's answer of now wins over what the event came with.
+  w.state = { status: 'busy' }
+  await after($.session.state({ status: 'idle' }))
+  expect(w.files.get(statePathOf('work-60'))).toBe(stateText('work-60', 'busy', '1970-01-01T00:00:05.000Z'))
+
+  // Where the engine gives none, the event's state is written.
+  await w.clock.advance(5_000)
+  w.state = undefined
+  await after($.session.state({ status: 'waiting', waitingFor: 'permission prompt' }))
+  expect(w.files.get(statePathOf('work-60'))).toBe(stateText('work-60', 'waiting', '1970-01-01T00:00:10.000Z', 'permission prompt'))
+  // A scan with no state from the engine writes nothing and leaves the file.
+  await turn($)
+  expect(w.files.get(statePathOf('work-60'))).toBe(stateText('work-60', 'waiting', '1970-01-01T00:00:10.000Z', 'permission prompt'))
+
+  // Waiting on something else is a change, and moves `since`.
+  await w.clock.advance(5_000)
+  w.state = { status: 'waiting', waitingFor: 'input needed' }
+  await turn($)
+  expect(w.files.get(statePathOf('work-60'))).toBe(stateText('work-60', 'waiting', '1970-01-01T00:00:15.000Z', 'input needed'))
+
+  // A file that is another id's record lends no `since`.
+  w.file(statePathOf('work-60'), stateText('work-other', 'waiting', T0, 'input needed'))
+  await w.clock.advance(5_000)
+  await turn($)
+  expect(w.files.get(statePathOf('work-60'))).toBe(stateText('work-60', 'waiting', '1970-01-01T00:00:20.000Z', 'input needed'))
+  // The registry record is as it was: the state is in a file of its own.
+  expect(w.registry('work-60')).toEqual(WORK('work-60'))
+})
+
+// T2. Wrong implementation: leaving out either role test, at an event or at a scan.
+test('a front desk keeps no state file', async ($, on) => {
+  const w = world(on, { cwd: '/store', id: 'fd-61' })
+  w.makeStore()
+  w.state = { status: 'idle' }
+  await start($, '/store')
+  await turn($)
+  w.state = { status: 'waiting', waitingFor: 'permission prompt' }
+  await after($.session.state({ status: 'waiting', waitingFor: 'permission prompt' }))
+  await turn($)
+  expect(w.registry('fd-61')).toEqual(FRONT('fd-61'))
+  expect(w.stateOf('fd-61')).toBe(undefined)
+  expect(w.writes).toEqual(['/store/.sessions/fd-61.json'])
+})
+
+// T4. Wrong implementation: writing a state under the id of the last end.
+test('no state file is written under an id that has ended', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-62' })
+  w.makeStore()
+  w.state = { status: 'busy' }
+  await start($, REPO)
+  expect(w.stateOf('work-62')).toEqual({ id: 'work-62', status: 'busy', since: T0 })
+  await end($, w, 'other')
+  expect(w.stateOf('work-62')).toBe(undefined)
+  await after($.session.state({ status: 'idle' }))
+  await turn($)
+  expect(w.stateOf('work-62')).toBe(undefined)
+})
+
+// T9. Wrong implementation: writing the state file before the registry file in a scan's link.
+test('a state write that never returns leaves the registry file written', async ($, on) => {
+  const w = world(on, { cwd: REPO, id: 'work-63' })
+  w.makeStore()
+  w.state = { status: 'idle' }
+  const writing = gate()
+  w.held.state = writing.closed
+  await start($, REPO)
+  expect(w.registry('work-63')).toEqual(WORK('work-63'))
+  expect(w.stateOf('work-63')).toBe(undefined)
+  writing.open()
+  await settled()
+  expect(w.stateOf('work-63')).toEqual({ id: 'work-63', status: 'idle', since: T0 })
 })
