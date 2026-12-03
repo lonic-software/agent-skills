@@ -35,6 +35,25 @@ first in importance and that the panel comes last; the rest of the order is not 
     wants said to it goes as a `message`. Designed in `docs/design/2026-12-02-desk-start.md` and
     implemented in the same pull request. Resuming was split off, see below.
 
+  Part 1l is taken up first of all open parts and items (the user, 2026-12-03: put it at the top
+  of the queue):
+  - [ ] **1l. An answer wakes the session that asked.** The inbox gives a work session a turn for a
+    request or a message, and never for the answer to its own question or owed action. A session
+    that posted and then went idle hears the answer only if it happens to call `mine` or `wait`
+    again; on 2026-12-03 the gt-app restyle session sat idle on an answered "merge it?" until it
+    checked by itself. When the front desk answers a question or an owed action, the posting
+    session gets a nudge like the one a message gives, idle or mid-turn: it carries no text, only
+    that entry X has an answer, call `mine` and decide what to do with it. The agent decides,
+    including doing nothing more than noting it (for example when the user told it to stop).
+    Not designed. Settled with the user on 2026-12-03:
+    - Only an answer to a question or an owed action wakes a session; marking a report seen does
+      not.
+    - A nudge reaches only a running session, and an answer never starts or resumes one. An answer
+      to a stopped or ended session waits for 1f or item 9.
+    - A session mid-turn gets it inside that turn, as the front desk does in 1c.
+    - Since an answer now leads to action unasked, item 7 (an answer is checked against what the
+      user sent) should land with this or soon after.
+
   Parts 1g–1i make `start` usable, and are taken up before every other open part and item (the
   user, 2026-12-03: these are what is needed to start using the front desk). Part 1e, whose
   implementation had already begun, finishes first. As built, `start` is practically unusable:
