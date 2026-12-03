@@ -34,6 +34,31 @@ first in importance and that the panel comes last; the rest of the order is not 
     in Claude Code's permission dialog. The session starts with no instruction; what the user
     wants said to it goes as a `message`. Designed in `docs/design/2026-12-02-desk-start.md` and
     implemented in the same pull request. Resuming was split off, see below.
+
+  Parts 1g–1i make `start` usable, and are taken up before every other open part and item (the
+  user, 2026-12-03: these are what is needed to start using the front desk). Part 1e, whose
+  implementation had already begun, finishes first. As built, `start` is practically unusable:
+  - [ ] **1g. `start` is offered to a front desk that becomes one after it starts.** The mod
+    declares `start` only in `session.start`, and only when the session's directory is the store
+    then. The desktop app starts a session as a pre-warmed spare in `<config>/spares/…` and moves
+    it into the store's folder when the user opens it, so a front desk opened from the app never
+    gets the tool, and nothing says so (the other tools work, since they pass `cwd` each call).
+    Found on 2026-12-03, not reproduced yet. Declare it when the session's directory becomes the
+    store, or check again on a later prompt.
+  - [ ] **1h. A start says how the session runs.** `start` runs bare `claude --bg` in the
+    checkout. It should take, within what the user asked for: the model and effort, and whether to
+    run in the checkout or in a new worktree cut from a named branch (for example to continue work
+    on an unmerged branch). Whether a permission mode may be named stays as decided on 2026-12-02
+    (no).
+  - [ ] **1i. The front desk may write the prompt, within the user's intent.** Today a started
+    session gets no instruction, and a `message` must be one whole prompt of the user's, verbatim,
+    so the front desk cannot hand over what it found (a branch, a locked worktree, a blocked older
+    session). The front desk may write a prompt bounded by what the user asked: for "continue the
+    gt-app restyle", a brief that names the branch and what not to touch. The session receives two
+    marked parts: the user's own words, verbatim, which carry the user's authority and set the
+    scope; and the front desk's brief, marked as the front desk's, followed only within that scope.
+    Where the brief reaches beyond the user's words, the user's words win and the session asks the
+    user. Applies to `start` and to `message`. Changes the 2026-12-02 rule below.
   - [ ] **1e. A session says where it stopped.** A session that finishes or stops to wait for the
     user says so, so the store knows its state. Today only a queue run posts a report when it
     stops; a bare `/powerup` stop posts nothing. Not designed.
@@ -46,6 +71,8 @@ first in importance and that the panel comes last; the rest of the order is not 
   Decided by the user on 2026-12-02, and binding on every part:
   - The front desk may ask a session for status without confirming with the user first, and
     relays the user's words quoted as theirs. It never instructs a session on its own initiative.
+    (Loosened by the user on 2026-12-03, part 1i: the front desk may add a brief of its own, marked
+    as its own and within the intent of the user's words, which are still passed verbatim.)
   - Starting or resuming a session is confirmed with the user each time.
   - The front desk speaks up by itself only for entries that need the user (a question or an owed
     action).
