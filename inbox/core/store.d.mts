@@ -71,6 +71,18 @@ export function readTyped(text: string | null | undefined, id: string): string[]
 export function sentPrompt(fs: ReadAccess, dir: string, body: unknown): Promise<string | null>
 /** The id, project and checkout of each registered work session. */
 export function workSessions(fs: ReadAccess, dir: string): Promise<({ role: 'work'; id: string } & Place)[]>
+/** Where the mod keeps a work session's state: beside its registry file, as `<id>.state`. */
+export function statePath(registryPath: string): string
+/** What Claude Code reported of a session when its mod last wrote: `waitingFor` only beside `waiting`, `since` the time that status was first recorded. */
+export interface SessionState {
+  status: 'busy' | 'waiting' | 'idle'
+  waitingFor?: string
+  since?: string
+}
+/** What a `.state` file says of the session `id`, with only its well-formed fields, or null when its text is not that record. */
+export function readState(text: string | null | undefined, id: string): SessionState | null
+/** Each registered work session as `workSessions` gives it, with the state recorded beside its registry file where one can be read. */
+export function sessionStates(fs: ReadAccess, dir: string): Promise<({ role: 'work'; id: string; state?: SessionState } & Place)[]>
 /** A project the store knows: the key on its file's `key:` line, and the checkouts the file lists, as spelled. */
 export interface KnownProject {
   key: string
@@ -110,11 +122,11 @@ export interface FrontDeskView {
   asked: (Presented & { age_seconds: number; registered: number })[]
   /** Answered requests and messages. */
   replies: Presented[]
-  /** The registered work sessions, each with the first characters of its id where it is known. */
-  sessions: (Place & { id?: string })[]
+  /** The registered work sessions, each with the first characters of its id where it is known, and its state where one was passed. */
+  sessions: (Place & { id?: string; state?: { status: SessionState['status']; waiting_for?: string; for_seconds?: number } })[]
   unreadable: Scanned['unreadable']
 }
-export function frontDeskView(scanned: Scanned, about?: { now?: Date; sessions?: (Place & { id?: string })[] }): FrontDeskView
+export function frontDeskView(scanned: Scanned, about?: { now?: Date; sessions?: (Place & { id?: string; state?: SessionState })[] }): FrontDeskView
 export interface WorkView {
   answered: Presented[]
   open: Presented[]

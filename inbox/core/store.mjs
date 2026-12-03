@@ -1,7 +1,8 @@
 // The store: a directory of Markdown files, one per entry.
 //
 //   entries/<id>.md   open and answered entries        .sessions/  the mod's registry, and beside a
-//                                                                 front desk's record its prompts
+//                                                                 front desk's record its prompts,
+//                                                                 beside a work session's its state
 //   done/<id>.md      finished entries                 .locks/     the server's locks
 //   projects/<slug>.md  one per project                .tmp/       the server's temporary files
 //   CLAUDE.md, AGENTS.md  tell a session opened here that it is the front desk
@@ -210,6 +211,60 @@ export async function workSessions(fs, dir) {
   )
 }
 
+/** Where the mod keeps what Claude Code reports of the session of a registry file: beside it, as `<id>.state`. */
+export function statePath(registryPath) {
+  return registryPath.replace(/\.json$/, '.state')
+}
+
+/** What Claude Code reports a session as: working, waiting on the person, or neither. */
+const STATUSES = ['busy', 'waiting', 'idle']
+/** What a session waits on, as shown: lower-case words, 40 characters at most. */
+const WAITING_FOR = /^(?=.{1,40}$)[a-z]+(?: [a-z]+)*$/
+
+/**
+ * What a `.state` file says of the session `id`, or null when its text is not that record: an
+ * object naming that id, with a `status` that is one of the three. Beside the status only the
+ * fields that are well formed come back: `waitingFor` only for a waiting session, `since` only when
+ * it reads as a time. A field not known here is ignored. The file's write is not one step, so a
+ * text that is empty or cut short is expected, and is no record.
+ * @returns {{ status: 'busy' | 'waiting' | 'idle', waitingFor?: string, since?: string } | null}
+ */
+export function readState(text, id) {
+  let record
+  try {
+    record = JSON.parse(text ?? '')
+  } catch {
+    return null
+  }
+  if (record === null || typeof record !== 'object' || record.id !== id || !STATUSES.includes(record.status)) return null
+  const state = { status: record.status }
+  if (record.status === 'waiting' && typeof record.waitingFor === 'string' && WAITING_FOR.test(record.waitingFor)) state.waitingFor = record.waitingFor
+  if (typeof record.since === 'string' && !Number.isNaN(Date.parse(record.since))) state.since = record.since
+  return state
+}
+
+/**
+ * Each registered work session, as `workSessions` gives it, with the state its mod last recorded
+ * where there is one. Only the `.state` file beside a registry record of role work is read, so one
+ * left with no registry record, or beside a front desk's, counts for nothing; one that is missing
+ * or cannot be read leaves its session listed without a state. A state is as fresh as its last
+ * write, and a session that died without an end keeps the one it had.
+ */
+export async function sessionStates(fs, dir) {
+  const found = []
+  for (const { path, record } of await registry(fs, dir)) {
+    if (record.role !== 'work' || typeof record.project !== 'string' || typeof record.dir !== 'string') continue
+    let state = null
+    try {
+      state = readState(await fs.read(statePath(path)), record.id)
+    } catch {
+      // listed without a state
+    }
+    found.push({ role: 'work', id: record.id, project: record.project, dir: record.dir, ...(state === null ? {} : { state }) })
+  }
+  return found
+}
+
 /** The checkouts a project file lists, as `touchProject` wrote them: one `- <checkout>` line each. */
 const listedCheckouts = text => text.split(/\r?\n/).flatMap(line => /^- (.+)$/.exec(line)?.[1] ?? [])
 
@@ -308,11 +363,18 @@ export function present(entry) {
  */
 export const SHORT_ID = 8
 
+/** A session's state as the front desk is shown it. */
+function shownState({ status, waitingFor, since }, now) {
+  return { status, ...(waitingFor === undefined ? {} : { waiting_for: waitingFor }), ...(since === undefined ? {} : { for_seconds: Math.floor((now.getTime() - Date.parse(since)) / 1000) }) }
+}
+
 /**
  * What the front desk sees: every open entry by project, and how many answers wait for a session.
  * Entries of its own kinds are kept apart: under `asked` those still open, each with its age by
  * `now` and how many of `sessions` (the registered work sessions) it is addressed to, and under
- * `replies` those a session has answered. Each of `sessions` is given with the start of its id.
+ * `replies` those a session has answered. Each of `sessions` is given with the start of its id and,
+ * where it came with a `state`, with that: its status, what it waits on, and for how many seconds
+ * by `now` it has been so.
  */
 export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {}) {
   const open = {}
@@ -326,7 +388,7 @@ export function frontDeskView(scanned, { now = new Date(), sessions = [] } = {})
     } else if (entry.status === 'open') (open[entry.project] ??= []).push(present(entry))
     else waiting += 1
   }
-  return { open, waiting, asked, replies, sessions: sessions.map(({ id, project, dir }) => ({ ...(typeof id === 'string' ? { id: id.slice(0, SHORT_ID) } : {}), project, dir })), unreadable: scanned.unreadable }
+  return { open, waiting, asked, replies, sessions: sessions.map(({ id, project, dir, state }) => ({ ...(typeof id === 'string' ? { id: id.slice(0, SHORT_ID) } : {}), project, dir, ...(state ? { state: shownState(state, now) } : {}) })), unreadable: scanned.unreadable }
 }
 
 /**

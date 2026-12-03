@@ -34,14 +34,33 @@ first in importance and that the panel comes last; the rest of the order is not 
     in Claude Code's permission dialog. The session starts with no instruction; what the user
     wants said to it goes as a `message`. Designed in `docs/design/2026-12-02-desk-start.md` and
     implemented in the same pull request. Resuming was split off, see below.
-  - [ ] **1e. A session says where it stopped.** A session that finishes or stops to wait for the
-    user says so, so the store knows its state. Today only a queue run posts a report when it
-    stops; a bare `/powerup` stop posts nothing. Not designed.
+  - [x] **1e. A session says where it stopped.** Narrowed in its design to the state Claude Code
+    reports: a work session's mod keeps, beside its registry file, whether the session is busy,
+    waiting for the user (and on what) or idle, and since when, and the front desk's `mine` shows
+    it. The session's agent does nothing. Designed in `docs/design/2026-12-02-session-state.md` and
+    implemented in the same pull request. The end of the last turn was split off, see 1g.
   - [ ] **1f. Resuming a session that stopped.** Split from 1d on 2026-12-02. Stopping a session
     belongs here too. Not designed. What the spikes for 1d showed, in Claude Code 2.1.334: a
     stopped background session stays listed by `claude agents --json --all`; `claude --bg --resume
     <id>` wakes it under its id; resuming one that still runs starts a copy; an interactive
-    session that ended is in neither list.
+    session that ended is in neither list. What an ended session leaves in the store (today
+    nothing: its registry file and its state file go) is decided here, by what a resume needs.
+    Stopping a session ends its turn with an empty text (seen in the 1e spike).
+  - [ ] **1g. The end of a session's last turn.** Split from 1e on 2026-12-02: the store would keep
+    why a session's last turn ended and a bounded part of its final text, so the front desk can
+    say where a session stopped without asking it. Not designed, and waits for the user's answer to
+    whether the store may hold sessions' text at all. Four questions go with it: the turn that
+    answers a front desk's request is the session's own, so the kept text would often be that
+    reply; a turn ended by a declined dialog or by stopping the session has an empty text; the kept
+    text would put every project's session words in one folder and in the front desk's context,
+    while `answer` compares nothing with what the user sent (item 7); and whether the store may
+    hold that text is the user's decision (design memo `docs/design/2026-12-02-session-state.md`,
+    C12(1)).
+  - [ ] **1h. Speaking up when a session starts to wait.** Since 1e the front desk can see that a
+    session waits at a permission dialog or a question, but only when it calls `mine`. Whether it
+    should tell the user by itself as soon as a session starts to wait needs the user's decision:
+    the decision below has it speak up only for entries that need the user, and a waiting session
+    is not an entry (design memo `docs/design/2026-12-02-session-state.md`, C9).
 
   Decided by the user on 2026-12-02, and binding on every part:
   - The front desk may ask a session for status without confirming with the user first, and
@@ -90,8 +109,8 @@ first in importance and that the panel comes last; the rest of the order is not 
 - [ ] **14. A store's front desk notes follow the version.** `CLAUDE.md` and `AGENTS.md` in the
   store are written once, where missing, so a store made by an older version never tells its front
   desk about requests or messages. Found in the live run of part 1b.
-- [ ] **15. Left-over prompts files are swept away.** A front desk's `.typed` file can outlive its
-  registry file (a session that died without an end, an end while the inbox was off). The server
+- [ ] **15. Left-over prompts and state files are swept away.** A front desk's `.typed` file, and
+  since part 1e a work session's `.state` file, can outlive its registry file (a session that died without an end, an end while the inbox was off). The server
   does not read it unless that session is resumed and registers again, and nothing removes it. A prompt's record could also take its session id when
   the prompt is sent, not when it is written, so that none lands under the session that follows.
 - [ ] **16. Speaking up without a nudge.** The front desk speaks only when the posting session's
