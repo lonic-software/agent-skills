@@ -1503,8 +1503,6 @@ test('a start is asked about with an ask of the mod’s own, whatever the verdic
     ['a listed checkout that is gone', { to: PROJECT, to_dir: '/work/gone' }, {}, `"/work/gone" is listed for "${PROJECT}" and is not a directory now`],
     ['the store’s own directory', { to: PROJECT, to_dir: '/store' }, {}, '"/store" is the inbox store itself: a session there would be a second front desk'],
     ['nobody to ask', good, { approver: undefined }, 'nobody is here to confirm it: a start is confirmed by the user each time, at the front desk'],
-    // Part 1g, C7: the desktop app is such a host.
-    ['a host that answers', good, { approver: 'host' }, "the program hosting this session answers its permission questions, and a start must be confirmed by the user in Claude Code's own dialog, so `start` cannot succeed in this session and is not to be called again here: tell the user to start the session from a front desk in a terminal"],
   ]
   for (const [row, input, over, why] of rows) {
     expect({ row, ...(await check($, input, { tool_use_id: `row ${row}`, ...over })) }).toEqual({ row, decision: 'deny', reason: refused(why) })
@@ -1591,7 +1589,7 @@ test('with the store itself unresolved, a checkout that leads to where the store
 test('the launch runs once, only for a call the mod asked about, with the project and checkout it asked about, and looks at the place again', async ($, on) => {
   const w = world(on, { cwd: '/store', id: 'fd-41' })
   known(w)
-  const ask = async (id: string, input = { to: PROJECT, to_dir: SLOT }) => expect((await check($, input, { tool_use_id: id })).decision).toBe('ask')
+  const ask = async (id: string, input = { to: PROJECT, to_dir: SLOT }, over: Record<string, unknown> = {}) => expect((await check($, input, { tool_use_id: id, ...over })).decision).toBe('ask')
   const started = (ran: Ran) => (typeof ran.result === 'string' ? (JSON.parse(ran.result) as { started?: unknown }).started : undefined)
 
   // No call id, and one that was never asked about.
@@ -1617,7 +1615,7 @@ test('the launch runs once, only for a call the mod asked about, with the projec
 
   // A call the hook asked about and then, checked again, refused: its last word was a refusal.
   await ask('rechecked')
-  expect((await check($, { to: PROJECT, to_dir: SLOT }, { tool_use_id: 'rechecked', approver: 'host' })).decision).toBe('deny')
+  expect((await check($, { to: PROJECT, to_dir: SLOT }, { tool_use_id: 'rechecked', approver: undefined })).decision).toBe('deny')
   expect(await run($, 'rechecked')).toEqual({ deny: NOT_ASKED })
   expect(w.runs.length).toBe(1)
 
@@ -1645,6 +1643,12 @@ test('the launch runs once, only for a call the mod asked about, with the projec
   expect(started(await run($, 'later-0'))).toBe(true)
   expect(started(await run($, 'later-15'))).toBe(true)
   expect(w.runs).toEqual([1, 2, 3].map(() => ({ argv: ['claude', '--bg'], init: { cwd: SLOT } })))
+
+  // Part 1g, decided after the merge: a host that answers permission questions, as the desktop
+  // app does with its own dialog, is asked like the person, and its yes launches.
+  await ask('hosted', { to: PROJECT, to_dir: SLOT }, { approver: 'host' })
+  expect(started(await run($, 'hosted'))).toBe(true)
+  expect(w.runs.length).toBe(4)
 })
 
 // C10(d). Wrong implementations: counting any exit 0 as a start, reading the id from anywhere but
