@@ -59,6 +59,8 @@ first in importance and that the panel comes last; the rest of the order is not 
     scope; and the front desk's brief, marked as the front desk's, followed only within that scope.
     Where the brief reaches beyond the user's words, the user's words win and the session asks the
     user. Applies to `start` and to `message`. Changes the 2026-12-02 rule below.
+
+  The parts below do not share that priority.
   - [x] **1e. A session says where it stopped.** Narrowed in its design to the state Claude Code
     reports: a work session's mod keeps, beside its registry file, whether the session is busy,
     waiting for the user (and on what) or idle, and since when, and the front desk's `mine` shows
@@ -177,9 +179,10 @@ first in importance and that the panel comes last; the rest of the order is not 
   new tools (such as `start`) without a restart. Instruction text already in a session's context
   stays old. Starts with a spike: does Claude Code pick up a changed tool list mid-session?
 - [ ] **20. Upgrading by drain and restart.** On an upgrade the front desk asks every registered
-  session to stop at the end of its turn and say where it stopped (part 1e), then starts or resumes
-  each on the new version (parts 1d and 1f), with the user confirming as those parts require. The
-  front desk itself holds no work state and simply restarts. Needs parts 1e and 1f.
+  session to stop at the end of its turn and say where it stopped (part 1j; part 1e gives only
+  whether a session is busy, waiting or idle), then starts or resumes each on the new version
+  (parts 1d and 1f), with the user confirming as those parts require. The front desk itself holds
+  no work state and simply restarts. Needs parts 1e, 1f and 1j.
 - [ ] **21. Work sessions run in the background by default.** A `claude --bg` session can be
   stopped and respawned cleanly; an interactive one in a terminal can only be killed. Decide whether
   work sessions are started in the background by default, with `claude attach` for watching one.
