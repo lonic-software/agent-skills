@@ -626,7 +626,7 @@ export const register: Register = on => {
   // Every call of `start` is put to the person, or to the program hosting the session, or
   // refused: this hook never answers allow, and never hands up the verdict it heard. An ask it
   // hands up stays the engine's own, which a rule or a classifier settles; an ask it makes is the
-  // person's (or the host's) to answer, with no rule kept. Only the
+  // person's to answer, with no rule kept (a host answers it as it does, see the README). Only the
   // model's own call in the session's main loop is asked about: on a plugin's call the engine turns
   // every ask into an allow, with nobody asked. A guard that fails is skipped by the engine, which
   // under an allow rule would let the call run: so every step is inside the try, and `tool.run`

@@ -1483,6 +1483,8 @@ test('a start is asked about with an ask of the mod’s own, whatever the verdic
   for (const beneath of [{ decision: 'ask' as const, reason: 'beneath' }, { decision: 'allow' as const, reason: 'beneath', rule: START }]) {
     w.beneath = beneath
     expect(await check($, good)).toEqual(ASK)
+    // Part 1g, decided after the merge: the host that answers is asked the same.
+    expect(await check($, good, { approver: 'host' })).toEqual(ASK)
   }
   w.beneath = { decision: 'allow', rule: START }
 
@@ -1617,6 +1619,9 @@ test('the launch runs once, only for a call the mod asked about, with the projec
   await ask('rechecked')
   expect((await check($, { to: PROJECT, to_dir: SLOT }, { tool_use_id: 'rechecked', approver: undefined })).decision).toBe('deny')
   expect(await run($, 'rechecked')).toEqual({ deny: NOT_ASKED })
+  await ask('rechecked by host', { to: PROJECT, to_dir: SLOT }, { approver: 'host' })
+  expect((await check($, { to: PROJECT, to_dir: SLOT }, { tool_use_id: 'rechecked by host', approver: undefined })).decision).toBe('deny')
+  expect(await run($, 'rechecked by host')).toEqual({ deny: NOT_ASKED })
   expect(w.runs.length).toBe(1)
 
   // Between the ask and the yes: the checkout was removed, the inbox was turned off, a call into
