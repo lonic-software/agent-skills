@@ -196,7 +196,10 @@ async function mark($: EngineInterface, fs: ReadAccess, sessions: string, id: st
  * runs in the registry's line and nothing waits for it. Nothing is written where the registry
  * writes nothing: with the inbox off, before the tools have made `.sessions`, under an ended id.
  * And nothing at a front desk, or where the session's directory cannot be had: nothing reads a
- * front desk's state.
+ * front desk's state. Only a scan's link orders the state write after the registry write: an
+ * event's link can come before the session's first registry write, or just after another session
+ * removed its files, and the state file it writes is then read by nothing until the next scan
+ * registers the session again.
  */
 function note($: EngineInterface, heard: SessionState) {
   void inLine(async () => {
