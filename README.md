@@ -232,7 +232,7 @@ What a start does not do:
 
 What a state does not say:
 
-- **It is as fresh as its last write.** The front desk sees it when it calls `mine`, and does not yet speak up by itself when a session starts to wait: it speaks up only for entries that need you, and a waiting session is not one. Telling you of a session that waits on you is a later part (`QUEUE.md`, 1h).
+- **It is as fresh as its last write.** The front desk sees it when it calls `mine`, and does not yet speak up by itself when a session starts to wait: it speaks up only for entries that need you, and a waiting session is not one. Telling you of a session that waits on you is a later part (`QUEUE.md`, 1k).
 - **`idle` means the turn ended, not that the work is done**, and not how it ended: a turn you ended by declining a permission dialog, and the turn of a session stopped from outside, end like one the agent finished. What the session did is asked with a request.
 - **`busy` covers a background agent** still running in the session, by Claude Code's definition.
 - **A session that died without ending keeps the state it had**, with its registry file, until another session's message to it fails and removes both; that may never happen. A session that ended is not listed.

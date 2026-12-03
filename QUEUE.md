@@ -34,11 +34,36 @@ first in importance and that the panel comes last; the rest of the order is not 
     in Claude Code's permission dialog. The session starts with no instruction; what the user
     wants said to it goes as a `message`. Designed in `docs/design/2026-12-02-desk-start.md` and
     implemented in the same pull request. Resuming was split off, see below.
+
+  Parts 1g–1i make `start` usable, and are taken up before every other open part and item (the
+  user, 2026-12-03: these are what is needed to start using the front desk). Part 1e, whose
+  implementation had already begun, finishes first. As built, `start` is practically unusable:
+  - [ ] **1g. `start` is offered to a front desk that becomes one after it starts.** The mod
+    declares `start` only in `session.start`, and only when the session's directory is the store
+    then. The desktop app starts a session as a pre-warmed spare in `<config>/spares/…` and moves
+    it into the store's folder when the user opens it, so a front desk opened from the app never
+    gets the tool, and nothing says so (the other tools work, since they pass `cwd` each call).
+    Found on 2026-12-03, not reproduced yet. Declare it when the session's directory becomes the
+    store, or check again on a later prompt.
+  - [ ] **1h. A start says how the session runs.** `start` runs bare `claude --bg` in the
+    checkout. It should take, within what the user asked for: the model and effort, and whether to
+    run in the checkout or in a new worktree cut from a named branch (for example to continue work
+    on an unmerged branch). Whether a permission mode may be named stays as decided on 2026-12-02
+    (no).
+  - [ ] **1i. The front desk may write the prompt, within the user's intent.** Today a started
+    session gets no instruction, and a `message` must be one whole prompt of the user's, verbatim,
+    so the front desk cannot hand over what it found (a branch, a locked worktree, a blocked older
+    session). The front desk may write a prompt bounded by what the user asked: for "continue the
+    gt-app restyle", a brief that names the branch and what not to touch. The session receives two
+    marked parts: the user's own words, verbatim, which carry the user's authority and set the
+    scope; and the front desk's brief, marked as the front desk's, followed only within that scope.
+    Where the brief reaches beyond the user's words, the user's words win and the session asks the
+    user. Applies to `start` and to `message`. Changes the 2026-12-02 rule below.
   - [x] **1e. A session says where it stopped.** Narrowed in its design to the state Claude Code
     reports: a work session's mod keeps, beside its registry file, whether the session is busy,
     waiting for the user (and on what) or idle, and since when, and the front desk's `mine` shows
     it. The session's agent does nothing. Designed in `docs/design/2026-12-02-session-state.md` and
-    implemented in the same pull request. The end of the last turn was split off, see 1g.
+    implemented in the same pull request. The end of the last turn was split off, see 1j.
   - [ ] **1f. Resuming a session that stopped.** Split from 1d on 2026-12-02. Stopping a session
     belongs here too. Not designed. What the spikes for 1d showed, in Claude Code 2.1.334: a
     stopped background session stays listed by `claude agents --json --all`; `claude --bg --resume
@@ -46,7 +71,7 @@ first in importance and that the panel comes last; the rest of the order is not 
     session that ended is in neither list. What an ended session leaves in the store (today
     nothing: its registry file and its state file go) is decided here, by what a resume needs.
     Stopping a session ends its turn with an empty text (seen in the 1e spike).
-  - [ ] **1g. The end of a session's last turn.** Split from 1e on 2026-12-02: the store would keep
+  - [ ] **1j. The end of a session's last turn.** Split from 1e on 2026-12-02: the store would keep
     why a session's last turn ended and a bounded part of its final text, so the front desk can
     say where a session stopped without asking it. Not designed. The user decided on 2026-12-03:
     not now, but keep the part. Four questions go with it: the turn that
@@ -55,7 +80,7 @@ first in importance and that the panel comes last; the rest of the order is not 
     text would put every project's session words in one folder and in the front desk's context,
     while `answer` compares nothing with what the user sent (item 7); and how much of that text
     the store may hold (design memo `docs/design/2026-12-02-session-state.md`, C12(1)).
-  - [ ] **1h. Speaking up when a session starts to wait.** Since 1e the front desk can see that a
+  - [ ] **1k. Speaking up when a session starts to wait.** Since 1e the front desk can see that a
     session waits at a permission dialog or a question, but only when it calls `mine`. The user
     decided on 2026-12-03 that a session hanging on something that cannot be resolved without them
     should be told to them, which widens the decision below beyond entries. Not designed; which
@@ -65,14 +90,16 @@ first in importance and that the panel comes last; the rest of the order is not 
   Decided by the user on 2026-12-02, and binding on every part:
   - The front desk may ask a session for status without confirming with the user first, and
     relays the user's words quoted as theirs. It never instructs a session on its own initiative.
+    (Loosened by the user on 2026-12-03, part 1i: the front desk may add a brief of its own, marked
+    as its own and within the intent of the user's words, which are still passed verbatim.)
   - Starting or resuming a session is confirmed with the user each time.
   - The front desk speaks up by itself only for entries that need the user (a question or an owed
     action).
 
   Decided by the user on 2026-12-03 (question 2026-12-02-7ee6):
   - The front desk also tells the user when a session hangs on something that cannot be resolved
-    without them (part 1h, not built yet).
-  - The end of a session's last turn is not kept now, and its part stays in the queue (1g).
+    without them (part 1k, not built yet).
+  - The end of a session's last turn is not kept now, and its part stays in the queue (1j).
 - [ ] **2. The queue and ideas in the store.** A project's queue can live in the store, chosen per
   project. An idea is a queue item whose work is "explore this", so both are one thing. The front
   desk can file one for a project. Touches queue-run's queue lookup and queue-fleet's `fleet` tool,
@@ -113,11 +140,16 @@ first in importance and that the panel comes last; the rest of the order is not 
   (deferred from part 1b, design memo `docs/design/2026-12-02-desk-relay.md`, limits).
 - [ ] **14. A store's front desk notes follow the version.** `CLAUDE.md` and `AGENTS.md` in the
   store are written once, where missing, so a store made by an older version never tells its front
-  desk about requests or messages. Found in the live run of part 1b.
+  desk about requests or messages. Found in the live run of part 1b. Deleting them does not settle
+  it either: the next tool call from any session, an older one included, writes them back in that
+  session's version. The newest version that wrote to a store should win, and an older session
+  should never write its notes over a newer store's (added 2026-12-02, see items 18–21).
 - [ ] **15. Left-over prompts and state files are swept away.** A front desk's `.typed` file, and
-  since part 1e a work session's `.state` file, can outlive its registry file (a session that died without an end, an end while the inbox was off). The server
-  does not read it unless that session is resumed and registers again, and nothing removes it. A prompt's record could also take its session id when
-  the prompt is sent, not when it is written, so that none lands under the session that follows.
+  since part 1e a work session's `.state` file, can outlive its registry file (a session that died
+  without an end, an end while the inbox was off). The server does not read it unless that session
+  is resumed and registers again, and nothing removes it. A prompt's record could also take its
+  session id when the prompt is sent, not when it is written, so that none lands under the session
+  that follows.
 - [ ] **16. Speaking up without a nudge.** The front desk speaks only when the posting session's
   line reaches it while it runs. An entry posted by a session without the mod, or while no front
   desk was running, is found only by the count and `mine`, and by a `wait` loop when one is running
@@ -131,7 +163,27 @@ first in importance and that the panel comes last; the rest of the order is not 
   when something else delivers it to one. The line for a question or an owed action is taken when it
   reaches an agent (part 1c); decide whether the two sentences should be too. Found in the review of
   part 1c; the code is from parts 1a and 1b.
-- [ ] **18. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
+  Items 18–21 are about moving to a new version of the inbox and the skillset. Today every release
+  ends the same way: running sessions keep the old version until they restart, a busy interactive
+  session can only be stopped by killing it, and the store's notes cannot be cleaned up while an
+  older session runs. Proposed at the front desk on 2026-12-02, to be looked at on 2026-12-03; not
+  designed, and the order among them is not confirmed.
+- [ ] **18. Version skew is harmless.** The store records the newest protocol version that wrote
+  to it. Sessions on an older version keep working against it, but never write over what a newer
+  one wrote (item 14 is one case). The store's format stays backward-compatible by policy, so that
+  only a change to the format itself needs every session restarted.
+- [ ] **19. Tools reload without a restart.** The inbox server notices that a newer version is
+  installed, restarts itself and tells Claude Code its tool list changed, so a running session gets
+  new tools (such as `start`) without a restart. Instruction text already in a session's context
+  stays old. Starts with a spike: does Claude Code pick up a changed tool list mid-session?
+- [ ] **20. Upgrading by drain and restart.** On an upgrade the front desk asks every registered
+  session to stop at the end of its turn and say where it stopped (part 1e), then starts or resumes
+  each on the new version (parts 1d and 1f), with the user confirming as those parts require. The
+  front desk itself holds no work state and simply restarts. Needs parts 1e and 1f.
+- [ ] **21. Work sessions run in the background by default.** A `claude --bg` session can be
+  stopped and respawned cleanly; an interactive one in a terminal can only be killed. Decide whether
+  work sessions are started in the background by default, with `claude attach` for watching one.
+- [ ] **22. An inbox panel in Claude Code.** Read and answer entries in a panel, without a front
   desk conversation. Last, after everything above.
 
 ## Decided against
