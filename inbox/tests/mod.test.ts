@@ -1785,8 +1785,9 @@ test('a front desk that starts and is cleared is declared the start tool once', 
 })
 
 // C10 T4. On a cold start `classic.SessionStart` comes first, before the session is bound, and
-// listing and declaring tools reject there. Wrong implementation: a rejection that escapes the
-// offer. The session's start then declares the tool.
+// listing and declaring tools reject there: the event still goes on, and the session's start then
+// declares the tool. The offer catches the rejection; one that escaped would not be seen here,
+// since the kit, like the engine, skips a hook that throws and the event goes on.
 test('on a cold start the SessionStart before the session binds fails nothing, and the start then declares the tool', async ($, on) => {
   const w = world(on, { cwd: '/store', id: 'fd-50' })
   w.makeStore()
@@ -1835,6 +1836,7 @@ test('with session.cwd not answering, a SessionStart goes on when two seconds ha
   await w.clock.advance(1999)
   expect(await returns(going)).toBe(false)
   await w.clock.advance(1)
+  expect(await returns(going)).toBe(true)
   expect(await going).toEqual({})
   expect(w.atClassic).toEqual([0, 0])
   held.open()
